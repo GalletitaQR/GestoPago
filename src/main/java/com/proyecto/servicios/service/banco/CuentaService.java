@@ -134,4 +134,34 @@ public class CuentaService {
                 throw new ReglaNegocioException("Bandera de consulta de cuenta inválida: " + request.getBandera());
         }
     }
+
+    @Transactional(readOnly = true)
+    public List<Cuenta> obtenerCuentasPorClienteId(Long clienteId) {
+        return cuentaRepository.findByClienteId(clienteId);
+    }
+
+    /**
+     * Valida el estado activo y fondos suficientes, y debita el monto de la cuenta bancaria.
+     */
+    @Transactional
+    public Cuenta debitarSaldo(String numeroCuenta, BigDecimal monto) {
+        if (monto == null || monto.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ReglaNegocioException("El monto a debitar debe ser mayor a cero.");
+        }
+        Cuenta cuenta = cuentaRepository.findByNumeroCuenta(numeroCuenta)
+                .orElseThrow(() -> new CuentaNoEncontradaException("Cuenta no encontrada con número: " + numeroCuenta));
+
+        if (cuenta.getEstatus() != EstatusCuenta.ACTIVA) {
+            throw new ReglaNegocioException("La cuenta bancaria " + numeroCuenta + " no se encuentra activa. Estado actual: " + cuenta.getEstatus());
+        }
+
+        if (cuenta.getSaldo().compareTo(monto) < 0) {
+            throw new ReglaNegocioException("Saldo insuficiente en la cuenta " + numeroCuenta + ". Saldo disponible: $" + cuenta.getSaldo() + ", monto requerido: $" + monto);
+        }
+
+        cuenta.setSaldo(cuenta.getSaldo().subtract(monto));
+        Cuenta actualizada = cuentaRepository.save(cuenta);
+        log.info("Débito exitoso en cuenta {}. Monto: ${}, Nuevo saldo: ${}", numeroCuenta, monto, actualizada.getSaldo());
+        return actualizada;
+    }
 }

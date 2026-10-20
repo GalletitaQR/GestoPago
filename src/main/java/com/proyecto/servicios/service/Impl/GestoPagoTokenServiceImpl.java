@@ -77,4 +77,17 @@ public class GestoPagoTokenServiceImpl implements GestoPagoTokenService {
     public Optional<GestoPagoToken> obtenerTokenActivo(Integer idDistribuidor, String codigoDispositivo) {
         return tokenRepository.findByIdDistribuidorAndCodigoDispositivo(idDistribuidor, codigoDispositivo);
     }
+
+    @Override
+    public String obtenerBearerTokenValido() {
+        Optional<GestoPagoToken> tokenOpt = obtenerTokenActivo(idDistribuidor, codigoDispositivo);
+        if (tokenOpt.isEmpty() || tokenOpt.get().getToken() == null || Boolean.FALSE.equals(tokenOpt.get().getActivo())) {
+            log.info("Token GestoPago ausente o inactivo. Solicitando renovación inmediata...");
+            renovarToken();
+            tokenOpt = obtenerTokenActivo(idDistribuidor, codigoDispositivo);
+        }
+        return tokenOpt.map(GestoPagoToken::getToken)
+                .orElseThrow(() -> new com.proyecto.servicios.exception.banco.ReglaNegocioException(
+                        "No se pudo obtener un token de autenticación válido para los servicios de GestoPago."));
+    }
 }

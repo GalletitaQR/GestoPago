@@ -83,6 +83,7 @@ erDiagram
 | `feature/05-baja-logica` | **5. Baja Lógica** | Marca el cliente como `activo = false` y en cascada desactiva sus cuentas (`INACTIVA`) y su usuario de acceso (`activo = false`). |
 | `feature/06-creacion-usuario` | **6. Creación Automática de Usuario** | Generación de usuario usando el correo del cliente. Cifrado de contraseña con **BCrypt** y validación de complejidad (8+ chars, mayúscula, minúscula, número y carácter especial). |
 | `feature/07-autenticacion-jwt` | **7. Inicio de Sesión (Login)** | Generación y validación de tokens JWT mediante `POST /auth/login`. Integración de filtro de seguridad `JwtAuthenticationFilter` en `SecurityConfig`. |
+| `feature/08-compra-gestopago` | **8. Flujo Transaccional de Compra GestoPago** | Validación previa (sesión, cuenta activa, saldo suficiente), 2FA por correo electrónico (PIN 6 dígitos en Redis/memoria), token Bearer GestoPago, firma/cifrado AES (CBC/PKCS5Padding), comunicación con `sendTx.do` y débito de cuenta bancaria. |
 
 ---
 
@@ -134,6 +135,15 @@ Por directrices de seguridad contra vulnerabilidades IDOR, la API no expone iden
 - `POST /api/v1/personas/cache/limpiar`: Invalidación de caché mediante `PersonaCacheRequest`:
   - **Bandera 1:** Limpiar caché de persona por ID.
 
+### Transacciones y Compra GestoPago (`/api/gestopago/compra`)
+- `POST /api/gestopago/compra/solicitar-pin`: Genera y envía un PIN de autorización (2FA) de 6 dígitos al correo electrónico del usuario registrado, con vigencia de 5 minutos (almacenado en Redis con respaldo en memoria).
+- `POST /api/gestopago/compra/ejecutar`: Ejecución del flujo transaccional de compra/pago de servicio:
+  - **Paso 1:** Valida la sesión activa, estado activo de la cuenta bancaria, suficiencia de saldo y valida el PIN de 2FA.
+  - **Paso 2:** Obtiene y/o renueva el token Bearer vigente de GestoPago.
+  - **Paso 3:** Genera la firma/cifrado de seguridad mediante algoritmo AES en modo CBC con padding PKCS5Padding (`AesEncryption`).
+  - **Paso 4:** Envía la transacción a `POST /sistema/service/sendTx.do`, debita el monto de la cuenta bancaria tras respuesta favorable y registra la auditoría.
+- `POST /api/gestopago/compra/historial`: Consulta el historial de transacciones registradas para un número de cuenta.
+
 ---
 
 ## 5. Script de Creación de Base de Datos SQL
@@ -141,6 +151,7 @@ Por directrices de seguridad contra vulnerabilidades IDOR, la API no expone iden
 El script de creación de la base de datos se encuentra ubicado en:
 - `src/main/resources/db/schema_banco.sql`
 - Migración Flyway: `src/main/resources/db/migration/V4__create_banco_tables.sql`
+- Migración Flyway Transacciones: `src/main/resources/db/migration/V5__create_gestopago_transacciones.sql`
 
 ---
 
@@ -150,5 +161,9 @@ Se implementaron suites de prueba exhaustivas con JUnit 5 y Mockito:
 - `CuentaServiceTest`: Pruebas de generación de cuenta única y consulta de cuentas/saldo.
 - `UsuarioServiceTest`: Pruebas de cifrado BCrypt, validación de fortaleza de contraseña y cambio de contraseña.
 - `AuthServiceTest`: Pruebas de autenticación JWT, usuarios inactivos y credenciales inválidas.
+- `AesEncryptionTest`: Pruebas de cifrado y descifrado AES CBC PKCS5Padding con llaves de 128 y 256 bits e IVs Base64.
+- `PinAutorizacionServiceTest`: Pruebas de generación de PIN, validación exitosa, expiración e intento con código incorrecto.
+- `GestoPagoCompraServiceTest`: Pruebas completas del flujo de compra (éxito, saldo insuficiente, cuenta inactiva, PIN inválido y fallo de proveedor externo).
+- `GestoPagoCompraControllerTest`: Pruebas de integración web para endpoints de solicitud de PIN y ejecución de compra.
 
 ---
