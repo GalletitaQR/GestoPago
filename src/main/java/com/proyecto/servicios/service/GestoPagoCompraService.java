@@ -1,6 +1,8 @@
 package com.proyecto.servicios.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 import com.proyecto.servicios.client.GestoPagoTransaccionClient;
 import com.proyecto.servicios.config.security.SecurityHelper;
 import com.proyecto.servicios.entity.banco.Cliente;
@@ -15,6 +17,7 @@ import com.proyecto.servicios.exception.banco.ReglaNegocioException;
 import com.proyecto.servicios.exception.banco.UsuarioInactivoException;
 import com.proyecto.servicios.model.gestopago.CompraResponseDto;
 import com.proyecto.servicios.model.gestopago.CompraServicioRequest;
+import com.proyecto.servicios.model.gestopago.GestoPagoAutorizacionXmlResponse;
 import com.proyecto.servicios.model.gestopago.GestoPagoTxRequest;
 import com.proyecto.servicios.repositorys.banco.CuentaRepository;
 import com.proyecto.servicios.repositorys.banco.UsuarioRepository;
@@ -209,8 +212,8 @@ public class GestoPagoCompraService {
                 .unidad(unidad)
                 .build();
 
-        String respuestaGestoPagoRaw;
-        Object respuestaObj;
+        String respuestaGestoPagoRaw = "";
+        Object respuestaObj = null;
         try {
             if (mockMode) {
                 log.info("[MOCK MODE ACTIVADO] Simulando respuesta exitosa de GestoPago sendTx");
@@ -231,6 +234,9 @@ public class GestoPagoCompraService {
                 respuestaObj = respuestaGestoPagoRaw;
             }
 
+            // Validar que la respuesta de GestoPago sea aprobatoria ANTES de debitar la cuenta
+            validarRespuestaGestoPago(respuestaGestoPagoRaw);
+
         } catch (FeignException fe) {
             String detalleError = fe.contentUTF8();
             log.error("Error Feign al consumir GestoPago sendTx.do: HTTP {} - {}", fe.status(), detalleError);
@@ -240,6 +246,13 @@ public class GestoPagoCompraService {
 
             throw new ReglaNegocioException("La transacción fue rechazada por la plataforma GestoPago: " +
                     (detalleError.isBlank() ? fe.getMessage() : detalleError));
+        } catch (ReglaNegocioException rne) {
+            log.warn("Transacción rechazada por el proveedor GestoPago/Carrier: {}", rne.getMessage());
+
+            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, firmaAes,
+                    "RECHAZADA", respuestaGestoPagoRaw);
+
+            throw rne;
         } catch (Exception ex) {
             log.error("Error de comunicación inesperado con GestoPago sendTx.do: {}", ex.getMessage(), ex);
 
@@ -268,6 +281,66 @@ public class GestoPagoCompraService {
                 .estatus("EXITOSA")
                 .respuestaGestoPago(respuestaObj)
                 .build();
+    }
+
+    /**
+     * Valida la respuesta devuelta por sendTx.do de GestoPago.
+     * Si la autorización contiene NUM_AUTORIZACION = -1 (fallo de carrier / rechazo)
+     * o códigos de error, lanza ReglaNegocioException para abortar el débito de la cuenta bancaria.
+     */
+    private void validarRespuestaGestoPago(String rawResponse) {
+        if (rawResponse == null || rawResponse.isBlank()) {
+            throw new ReglaNegocioException("La plataforma GestoPago devolvió una respuesta vacía.");
+        }
+
+        String trimmed = rawResponse.trim();
+        if (trimmed.startsWith("<")) {
+            // Manejo de respuesta en formato XML (<AUTORIZACION>)
+            try {
+                XmlMapper xmlMapper = new XmlMapper();
+                GestoPagoAutorizacionXmlResponse xmlResp = xmlMapper.readValue(trimmed, GestoPagoAutorizacionXmlResponse.class);
+                if (xmlResp != null) {
+                    String numAut = xmlResp.getNumAutorizacion() != null ? xmlResp.getNumAutorizacion().trim() : null;
+                    String codigoMensaje = xmlResp.getCodigoMensaje() != null ? xmlResp.getCodigoMensaje().trim() : null;
+                    String msg = (xmlResp.getMensaje() != null && !xmlResp.getMensaje().isBlank())
+                            ? xmlResp.getMensaje().trim()
+                            : "Transacción no autorizada por el proveedor.";
+
+                    // NUM_AUTORIZACION = -1 o negativo indica rechazo explícito por GestoPago / Carrier
+                    if (numAut == null || "-1".equals(numAut) || numAut.startsWith("-") || "0".equals(numAut)) {
+                        log.warn("Transacción GestoPago rechazada: numAutorizacion={}, codigoMensaje={}, mensaje={}",
+                                numAut, codigoMensaje, msg);
+                        throw new ReglaNegocioException("La transacción fue rechazada por el proveedor: " + msg);
+                    }
+                }
+            } catch (ReglaNegocioException rne) {
+                throw rne;
+            } catch (Exception e) {
+                log.error("Error al procesar XML de respuesta GestoPago: {}", e.getMessage());
+                if (trimmed.contains("<NUM_AUTORIZACION>-1</NUM_AUTORIZACION>") ||
+                        trimmed.contains("<NUM_AUTORIZACION> -1</NUM_AUTORIZACION>") ||
+                        trimmed.contains("-1</NUM_AUTORIZACION>")) {
+                    throw new ReglaNegocioException("La transacción fue rechazada por el carrier / GestoPago: Por el momento el carrier no responde.");
+                }
+            }
+        } else if (trimmed.startsWith("{")) {
+            // Manejo de respuesta en formato JSON (Modo mock o API REST)
+            try {
+                JsonNode node = objectMapper.readTree(trimmed);
+                if (node.has("codigo") && node.get("codigo").asInt() != 200) {
+                    String msg = node.has("mensaje") ? node.get("mensaje").asText() : "Error en transacción";
+                    throw new ReglaNegocioException("La transacción fue rechazada: " + msg);
+                }
+                if (node.has("NUM_AUTORIZACION") && "-1".equals(node.get("NUM_AUTORIZACION").asText().trim())) {
+                    String msg = node.has("MENSAJE") ? node.get("MENSAJE").asText() : "Rechazado por el carrier";
+                    throw new ReglaNegocioException("La transacción fue rechazada por el proveedor: " + msg);
+                }
+            } catch (ReglaNegocioException rne) {
+                throw rne;
+            } catch (Exception e) {
+                log.warn("No se pudo parsear JSON de respuesta GestoPago: {}", e.getMessage());
+            }
+        }
     }
 
     private BigDecimal determinarMonto(CompraServicioRequest request) {

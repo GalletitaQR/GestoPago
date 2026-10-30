@@ -247,4 +247,72 @@ class GestoPagoCompraServiceTest {
         verify(cuentaService, never()).debitarSaldo(anyString(), any());
         verify(transaccionRepository).save(argThat(tx -> "ERROR_COMUNICACION".equals(tx.getEstatus())));
     }
+
+    @Test
+    @DisplayName("Paso 4 - Si el carrier no responde (NUM_AUTORIZACION=-1 en XML), NO se debita saldo y se registra como RECHAZADA")
+    void testProcesarCompraRechazoCarrierNoDebitaSaldo() {
+        when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
+        when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
+        when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
+        when(productoRepository.findById(123)).thenReturn(Optional.empty());
+        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
+        doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
+        when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
+
+        String xmlRechazoCarrier = "<?xml version='1.0' encoding='UTF-8'?>" +
+                "<AUTORIZACION>" +
+                " <NUM_AUTORIZACION>-1</NUM_AUTORIZACION>" +
+                " <CODIGO_MENSAJE>03</CODIGO_MENSAJE>" +
+                " <MENSAJE>Por el momento el carrier no responde, favor de intentar mas tarde.</MENSAJE>" +
+                "</AUTORIZACION>";
+
+        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+                .thenReturn(xmlRechazoCarrier);
+
+        ReglaNegocioException ex = assertThrows(ReglaNegocioException.class, () ->
+                compraService.procesarCompra(request)
+        );
+
+        assertTrue(ex.getMessage().contains("Por el momento el carrier no responde"));
+        verify(cuentaService, never()).debitarSaldo(anyString(), any());
+        verify(transaccionRepository).save(argThat(tx -> "RECHAZADA".equals(tx.getEstatus())));
+    }
+
+    @Test
+    @DisplayName("Paso 4 - Si GestoPago autoriza exitosamente con XML positivo, SÍ se debita el saldo bancario")
+    void testProcesarCompraAutorizacionXmlExitosa() {
+        when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
+        when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
+        when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
+        when(productoRepository.findById(123)).thenReturn(Optional.empty());
+        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
+        doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
+        when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
+
+        String xmlExitoso = "<?xml version='1.0' encoding='UTF-8'?>" +
+                "<AUTORIZACION>" +
+                " <NUM_AUTORIZACION>837192</NUM_AUTORIZACION>" +
+                " <CODIGO_MENSAJE>00</CODIGO_MENSAJE>" +
+                " <MENSAJE>Transaccion Exitosa</MENSAJE>" +
+                "</AUTORIZACION>";
+
+        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+                .thenReturn(xmlExitoso);
+
+        Cuenta cuentaDebitada = Cuenta.builder()
+                .id(1L)
+                .numeroCuenta("74201234567890")
+                .saldo(new BigDecimal("400.00"))
+                .estatus(EstatusCuenta.ACTIVA)
+                .build();
+        when(cuentaService.debitarSaldo("74201234567890", new BigDecimal("100.00"))).thenReturn(cuentaDebitada);
+
+        CompraResponseDto resultado = compraService.procesarCompra(request);
+
+        assertNotNull(resultado);
+        assertEquals("EXITOSA", resultado.getEstatus());
+        assertEquals(new BigDecimal("400.00"), resultado.getNuevoSaldo());
+        verify(cuentaService).debitarSaldo("74201234567890", new BigDecimal("100.00"));
+        verify(transaccionRepository).save(argThat(tx -> "EXITOSA".equals(tx.getEstatus())));
+    }
 }
