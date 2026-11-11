@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("Pruebas Unitarias - AesEncryption (AES/CBC/PKCS5Padding)")
 class AesEncryptionTest {
 
-    // 16 bytes key y 16 bytes IV en Base64
     private final String base64Key = Base64.getEncoder().encodeToString("1234567890123456".getBytes(StandardCharsets.UTF_8));
     private final String base64Iv = Base64.getEncoder().encodeToString("abcdefghijklmnop".getBytes(StandardCharsets.UTF_8));
 

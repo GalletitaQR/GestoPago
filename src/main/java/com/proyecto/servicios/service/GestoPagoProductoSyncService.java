@@ -53,25 +53,12 @@ public class GestoPagoProductoSyncService {
     @Value("${gestopago.auth.api-key:YSX1HpAFum4TpCecyFBxs4eIjAlbhKqK6fpcSQp8}")
     private String apiKey;
 
-    /**
-     * Sincronización programada diaria (cada 24 horas).
-     */
     @Scheduled(fixedRateString = "${gestopago.productos.refresh-rate-ms:86400000}", initialDelay = 10000)
     public void sincronizarProductosProgramado() {
         log.info("Iniciando sincronización programada de productos GestoPago...");
         sincronizarProductosConRespuesta();
     }
 
-    /**
-     * Sincroniza la lista de productos validando las 4 reglas de negocio:
-     * 1. Si el nuevo catálogo viene vacío/nulo -> NO actualizar.
-     * 2. Si el tamaño del nuevo catálogo es menor que el de la BD -> NO actualizar.
-     * 3. Si el tamaño del nuevo catálogo es igual al de la BD -> NO actualizar.
-     * 4. Si y solamente si el catálogo es mayor -> actualizar primero en Postgres, y después en Redis.
-     * 
-     * Todas las excepciones son capturadas con try-catch ("no tiene que tronar").
-     * Retorna una respuesta estructurada en Map<String, Object>.
-     */
     @Transactional
     public Map<String, Object> sincronizarProductosConRespuesta() {
         Map<String, Object> respuesta = new HashMap<>();
@@ -101,7 +88,6 @@ public class GestoPagoProductoSyncService {
             long countBdActual = productoRepository.count();
             int tamanoNuevo = nuevosProductos.size();
 
-            // REGLA 1: Si viene vacío -> NO actualizar
             if (nuevosProductos.isEmpty()) {
                 log.warn("Regla 1: El catálogo recibido viene vacío o nulo. No se actualiza.");
                 respuesta.put("codigo", 200);
@@ -112,7 +98,6 @@ public class GestoPagoProductoSyncService {
                 return respuesta;
             }
 
-            // REGLA 2: Si el tamaño es menor -> NO actualizar
             if (tamanoNuevo < countBdActual) {
                 log.warn("Regla 2: El tamaño del nuevo catálogo ({}) es menor que el de la BD ({}). No se actualiza.", tamanoNuevo, countBdActual);
                 respuesta.put("codigo", 200);
@@ -123,7 +108,6 @@ public class GestoPagoProductoSyncService {
                 return respuesta;
             }
 
-            // REGLA 3: Si tienen el mismo tamaño -> NO actualizar (sigue teniendo la misma información)
             if (tamanoNuevo == countBdActual) {
                 log.info("Regla 3: El catálogo recibido ({}) tiene el mismo tamaño que en BD ({}). No se actualiza.", tamanoNuevo, countBdActual);
                 respuesta.put("codigo", 200);
@@ -134,7 +118,6 @@ public class GestoPagoProductoSyncService {
                 return respuesta;
             }
 
-            // REGLA 4: Si es mayor -> SÍ actualizar (Postgres primero, después Redis)
             log.info("Regla 4: El nuevo catálogo ({}) es MAYOR que el catálogo actual en BD ({}). Procediendo a actualizar...", tamanoNuevo, countBdActual);
 
             List<GestoPagoProducto> productosAActualizar = nuevosProductos.stream()
@@ -147,12 +130,10 @@ public class GestoPagoProductoSyncService {
                             .orElseGet(() -> productoMapper.toEntity(dto)))
                     .collect(Collectors.toList());
 
-            // 1. Guardar en Postgres
             productoRepository.saveAll(productosAActualizar);
             log.info("Catálogo guardado exitosamente en PostgreSQL. Total guardados: {}", productosAActualizar.size());
             respuesta.put("guardadoPostgres", true);
 
-            // 2. Guardar en Redis después de Postgres
             boolean redisExito = guardarEnRedis(REDIS_KEY_PRODUCTOS, productosAActualizar, respuesta);
 
             respuesta.put("codigo", 200);
@@ -175,10 +156,6 @@ public class GestoPagoProductoSyncService {
         return respuesta;
     }
 
-    /**
-     * Obtiene todos los productos almacenados. Intenta leer de Redis primero.
-     * Si no existen en Redis (Cache Miss), consulta en PostgreSQL y actualiza la caché de Redis.
-     */
     @Transactional(readOnly = true)
     public Map<String, Object> obtenerProductosBdConRespuesta() {
         Map<String, Object> respuesta = new HashMap<>();
@@ -186,7 +163,6 @@ public class GestoPagoProductoSyncService {
         String origen = "POSTGRESQL";
 
         try {
-            // 1. Consultar primero en la caché de Redis
             List<GestoPagoProducto> listFromRedis = obtenerDeRedis();
             if (!listFromRedis.isEmpty()) {
                 productos = listFromRedis;
@@ -194,7 +170,6 @@ public class GestoPagoProductoSyncService {
                 log.info("Éxito: Se obtuvieron {} productos desde la caché de Redis.", productos.size());
             }
 
-            // 2. Respaldo en PostgreSQL si Redis está vacío o no disponible
             if (productos.isEmpty()) {
                 log.info("Cache Miss en Redis para catálogo de productos. Consultando en respaldo PostgreSQL...");
                 productos = productoRepository.findByActivoTrue();
@@ -280,9 +255,6 @@ public class GestoPagoProductoSyncService {
         return Collections.emptyList();
     }
 
-    /**
-     * Mantiene compatibilidad con llamadas existentes que esperan List<GestoPagoProducto>.
-     */
     @Transactional(readOnly = true)
     public List<GestoPagoProducto> obtenerProductosBd() {
         try {
@@ -299,9 +271,6 @@ public class GestoPagoProductoSyncService {
         return Collections.emptyList();
     }
 
-    /**
-     * Mantiene compatibilidad para invocar sincronizar sin retorno.
-     */
     public void sincronizarProductos() {
         sincronizarProductosConRespuesta();
     }

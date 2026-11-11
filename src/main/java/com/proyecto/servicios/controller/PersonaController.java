@@ -35,11 +35,6 @@ public class PersonaController {
         return new ResponseEntity<>(personaService.eliminaPersona(personasRequest), HttpStatus.OK);
     }
 
-    /**
-     * Endpoint de login con peticiones y respuestas en Map.
-     * Soporta solo 1 rol por ahora (ROLE_USER).
-     * No truena ante excepciones.
-     */
     @PostMapping(value = "/login", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> login(@RequestBody Map<String, Object> loginPayload) {
         try {

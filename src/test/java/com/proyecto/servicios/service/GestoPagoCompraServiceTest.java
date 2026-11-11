@@ -80,10 +80,10 @@ class GestoPagoCompraServiceTest {
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(compraService, "aesKey", "R2VzdG9QYWdvS2V5MjAyNg==");
-        ReflectionTestUtils.setField(compraService, "aesIv", "R2VzdG9QYWdvSVZfMjAyNg==");
+        ReflectionTestUtils.setField(compraService, "aesKey", "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=");
+        ReflectionTestUtils.setField(compraService, "aesIv", "p5ldmBPdd/9pjC0bDC/nSg==");
         ReflectionTestUtils.setField(compraService, "apiKey", "test-api-key");
-        ReflectionTestUtils.setField(compraService, "unidadDefault", "SucursalCentro");
+        ReflectionTestUtils.setField(compraService, "unidadDefault", "083");
         ReflectionTestUtils.setField(compraService, "mockMode", false);
 
         cliente = Cliente.builder()
@@ -165,7 +165,7 @@ class GestoPagoCompraServiceTest {
     @Test
     @DisplayName("Paso 1 - Debe fallar por saldo insuficiente y no consumir GestoPago ni debitar cuenta")
     void testProcesarCompraSaldoInsuficiente() {
-        cuenta.setSaldo(new BigDecimal("50.00")); // Saldo $50 < Monto $100
+        cuenta.setSaldo(new BigDecimal("50.00"));
 
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));

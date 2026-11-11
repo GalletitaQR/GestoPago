@@ -125,7 +125,7 @@ class GestoPagoCompraControllerTest {
                 .telefono("5512345678")
                 .referencia("REF123456")
                 .monto(new BigDecimal("100.00"))
-                .pin(null) // PIN ausente
+                .pin(null)
                 .build();
 
         mockMvc.perform(post("/api/gestopago/compra/ejecutar")

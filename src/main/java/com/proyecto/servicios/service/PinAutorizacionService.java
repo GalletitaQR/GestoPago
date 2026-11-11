@@ -21,10 +21,9 @@ import java.util.concurrent.TimeUnit;
 public class PinAutorizacionService {
 
     private static final String REDIS_PREFIX_PIN = "2fa:pin:";
-    private static final long EXPIRACION_SEGUNDOS = 300L; // 5 minutos
+    private static final long EXPIRACION_SEGUNDOS = 300L;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    // Fallback en memoria si Redis no estuviese disponible
     private final Map<String, MemoriaPin> memoriaCache = new ConcurrentHashMap<>();
 
     @Autowired(required = false)
@@ -47,9 +46,6 @@ public class PinAutorizacionService {
         }
     }
 
-    /**
-     * Genera un código PIN de 6 dígitos, lo almacena temporalmente y lo envía por correo al usuario.
-     */
     public PinSolicitadoResponseDto generarYEnviarPin(String correo, BigDecimal monto, String concepto) {
         if (correo == null || correo.isBlank()) {
             throw new ReglaNegocioException("El correo electrónico es requerido para enviar el PIN de autorización.");
@@ -59,23 +55,18 @@ public class PinAutorizacionService {
         int codigoGenerado = 100000 + secureRandom.nextInt(900000);
         String pin = String.valueOf(codigoGenerado);
 
-        // 1. Guardar en Redis si está disponible
-        boolean guardadoEnRedis = false;
         if (redisTemplate != null) {
             try {
                 String redisKey = REDIS_PREFIX_PIN + correoNormalizado;
                 redisTemplate.opsForValue().set(redisKey, pin, EXPIRACION_SEGUNDOS, TimeUnit.SECONDS);
-                guardadoEnRedis = true;
                 log.info("PIN 2FA almacenado en Redis para {}", correoNormalizado);
             } catch (Exception e) {
                 log.warn("No se pudo almacenar el PIN en Redis, usando caché en memoria: {}", e.getMessage());
             }
         }
 
-        // 2. Guardar en memoria local como respaldo
         memoriaCache.put(correoNormalizado, new MemoriaPin(pin, Instant.now().plusSeconds(EXPIRACION_SEGUNDOS)));
 
-        // 3. Enviar correo electrónico
         enviarCorreoPin(correoNormalizado, pin, monto, concepto);
 
         return PinSolicitadoResponseDto.builder()
@@ -85,9 +76,6 @@ public class PinAutorizacionService {
                 .build();
     }
 
-    /**
-     * Valida el PIN ingresado por el usuario. Si es correcto, lo invalida para evitar su reutilización.
-     */
     public void validarPin(String correo, String pinIngresado) {
         if (correo == null || correo.isBlank()) {
             throw new ReglaNegocioException("El correo del usuario es requerido para validar el PIN.");
@@ -100,7 +88,6 @@ public class PinAutorizacionService {
         String pinLimpio = pinIngresado.trim();
         String pinGuardado = null;
 
-        // 1. Intentar leer de Redis
         if (redisTemplate != null) {
             try {
                 String redisKey = REDIS_PREFIX_PIN + correoNormalizado;
@@ -113,7 +100,6 @@ public class PinAutorizacionService {
             }
         }
 
-        // 2. Si no se encontró en Redis, verificar en memoria local
         if (pinGuardado == null) {
             MemoriaPin memoriaPin = memoriaCache.get(correoNormalizado);
             if (memoriaPin != null) {
@@ -134,7 +120,6 @@ public class PinAutorizacionService {
             throw new ReglaNegocioException("El PIN de autorización ingresado es incorrecto.");
         }
 
-        // Invalidar el PIN usado (un solo uso)
         removerPin(correoNormalizado);
         log.info("PIN 2FA validado y consumido exitosamente para {}", correoNormalizado);
     }
@@ -182,7 +167,6 @@ public class PinAutorizacionService {
             log.warn("JavaMailSender no configurado. Registrando código PIN en log (Modo Desarrollo/Fallback).");
         }
 
-        // Log seguro para desarrollo cuando no hay servidor SMTP
         log.info(">>> [PIN 2FA DEV] Código de seguridad para {} es: {} <<<", correo, pin);
     }
 

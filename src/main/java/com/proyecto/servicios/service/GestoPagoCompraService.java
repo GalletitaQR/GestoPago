@@ -75,37 +75,25 @@ public class GestoPagoCompraService {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @Value("${gestopago.crypto.key:R2VzdG9QYWdvS2V5MjAyNg==}")
+    @Value("${gestopago.crypto.key:HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=}")
     private String aesKey;
 
-    @Value("${gestopago.crypto.iv:R2VzdG9QYWdvSVZfMjAyNg==}")
+    @Value("${gestopago.crypto.iv:p5ldmBPdd/9pjC0bDC/nSg==}")
     private String aesIv;
 
     @Value("${gestopago.auth.api-key:YSX1HpAFum4TpCecyFBxs4eIjAlbhKqK6fpcSQp8}")
     private String apiKey;
 
-    @Value("${gestopago.tx.unidad-default:SucursalCentro}")
+    @Value("${gestopago.tx.unidad-default:083}")
     private String unidadDefault;
 
     @Value("${gestopago.tx.mock-mode:false}")
     private boolean mockMode;
 
-    /**
-     * Flujo Paso a Paso para la Compra:
-     * 1. Obtener Datos Iniciales y Validaciones Previas (Sesión, NumCuenta, Monto, Saldo, Cuenta Activa, 2FA/PIN).
-     * 2. Obtener Token de Autorización (Bearer Token vigente).
-     * 3. Generar la Firma (Firma / AES Encryption CBC con PKCS5Padding).
-     * 4. Construir y Enviar la Transacción (sendTx.do) y aplicar débito tras respuesta favorable.
-     */
     @Transactional
     public CompraResponseDto procesarCompra(CompraServicioRequest request) {
         log.info("Iniciando flujo de compra para producto={} y servicio={}", request.getIdProducto(), request.getIdServicio());
 
-        // =========================================================================
-        // 1. OBTENER DATOS INICIALES Y VALIDACIONES PREVIAS
-        // =========================================================================
-
-        // 1.1 Obtener correo de la sesión activa
         String correoAutenticado = securityHelper.obtenerCorreoAutenticado();
         if (correoAutenticado == null || correoAutenticado.isBlank()) {
             throw new AccesoDenegadoException("Se requiere una sesión activa con token JWT para realizar esta operación.");
@@ -123,7 +111,6 @@ public class GestoPagoCompraService {
             throw new ReglaNegocioException("El usuario autenticado no tiene un cliente financiero asociado.");
         }
 
-        // 1.2 NumCuenta: Consultarlo de la sesión activa del usuario
         Cuenta cuenta;
         if (request.getNumeroCuenta() != null && !request.getNumeroCuenta().isBlank()) {
             String numSolicitado = request.getNumeroCuenta().trim();
@@ -142,34 +129,24 @@ public class GestoPagoCompraService {
                     .orElseThrow(() -> new ReglaNegocioException("El usuario no posee cuentas bancarias en estatus ACTIVA."));
         }
 
-        // 1.3 Validación de Cuenta Activa
         if (cuenta.getEstatus() != EstatusCuenta.ACTIVA) {
             throw new ReglaNegocioException("La cuenta bancaria " + cuenta.getNumeroCuenta() +
                     " no está disponible para operaciones. Estatus actual: " + cuenta.getEstatus());
         }
 
-        // 1.4 Monto: Consultarlo del producto o servicio que el usuario desea adquirir
         BigDecimal montoFinal = determinarMonto(request);
 
-        // 1.5 Validación de Saldo
         if (cuenta.getSaldo().compareTo(montoFinal) < 0) {
             throw new ReglaNegocioException(String.format(
                     "Saldo insuficiente. La cuenta %s cuenta con $%.2f y el monto requerido es $%.2f.",
                     cuenta.getNumeroCuenta(), cuenta.getSaldo(), montoFinal));
         }
 
-        // 1.6 Segundo Factor de Autenticación (2FA / PIN)
         pinService.validarPin(usuario.getCorreo(), request.getPin());
 
-        // =========================================================================
-        // 2. OBTENER TOKEN DE AUTORIZACIÓN
-        // =========================================================================
         String bearerToken = tokenService.obtenerBearerTokenValido();
         log.info("Token de autorización GestoPago verificado exitosamente.");
 
-        // =========================================================================
-        // 3. GENERAR LA FIRMA (FIRMA / AES ENCRYPTION)
-        // =========================================================================
         String horaLocal = LocalDateTime.now().format(HORA_LOCAL_FORMATTER);
         String upc = (request.getUpc() != null && !request.getUpc().isBlank())
                 ? request.getUpc().trim()
@@ -198,9 +175,6 @@ public class GestoPagoCompraService {
             throw new ReglaNegocioException("Error de seguridad al generar el cifrado de la transacción: " + e.getMessage());
         }
 
-        // =========================================================================
-        // 4. CONSTRUIR Y ENVIAR LA TRANSACCIÓN (sendTx.do)
-        // =========================================================================
         GestoPagoTxRequest txPayload = GestoPagoTxRequest.builder()
                 .idProducto(request.getIdProducto())
                 .idServicio(request.getIdServicio())
@@ -234,7 +208,6 @@ public class GestoPagoCompraService {
                 respuestaObj = respuestaGestoPagoRaw;
             }
 
-            // Validar que la respuesta de GestoPago sea aprobatoria ANTES de debitar la cuenta
             validarRespuestaGestoPago(respuestaGestoPagoRaw);
 
         } catch (FeignException fe) {
@@ -262,11 +235,9 @@ public class GestoPagoCompraService {
             throw new ReglaNegocioException("No se pudo completar la transacción con GestoPago: " + ex.getMessage());
         }
 
-        // 4.1 Débito bancario tras confirmación exitosa
         BigDecimal saldoAnterior = cuenta.getSaldo();
         Cuenta cuentaActualizada = cuentaService.debitarSaldo(cuenta.getNumeroCuenta(), montoFinal);
 
-        // 4.2 Guardar auditoría de la transacción exitosa
         registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, firmaAes,
                 "EXITOSA", respuestaGestoPagoRaw);
 
@@ -283,11 +254,6 @@ public class GestoPagoCompraService {
                 .build();
     }
 
-    /**
-     * Valida la respuesta devuelta por sendTx.do de GestoPago.
-     * Si la autorización contiene NUM_AUTORIZACION = -1 (fallo de carrier / rechazo)
-     * o códigos de error, lanza ReglaNegocioException para abortar el débito de la cuenta bancaria.
-     */
     private void validarRespuestaGestoPago(String rawResponse) {
         if (rawResponse == null || rawResponse.isBlank()) {
             throw new ReglaNegocioException("La plataforma GestoPago devolvió una respuesta vacía.");
@@ -295,7 +261,6 @@ public class GestoPagoCompraService {
 
         String trimmed = rawResponse.trim();
         if (trimmed.startsWith("<")) {
-            // Manejo de respuesta en formato XML (<AUTORIZACION>)
             try {
                 XmlMapper xmlMapper = new XmlMapper();
                 GestoPagoAutorizacionXmlResponse xmlResp = xmlMapper.readValue(trimmed, GestoPagoAutorizacionXmlResponse.class);
@@ -306,7 +271,6 @@ public class GestoPagoCompraService {
                             ? xmlResp.getMensaje().trim()
                             : "Transacción no autorizada por el proveedor.";
 
-                    // NUM_AUTORIZACION = -1 o negativo indica rechazo explícito por GestoPago / Carrier
                     if (numAut == null || "-1".equals(numAut) || numAut.startsWith("-") || "0".equals(numAut)) {
                         log.warn("Transacción GestoPago rechazada: numAutorizacion={}, codigoMensaje={}, mensaje={}",
                                 numAut, codigoMensaje, msg);
@@ -324,7 +288,6 @@ public class GestoPagoCompraService {
                 }
             }
         } else if (trimmed.startsWith("{")) {
-            // Manejo de respuesta en formato JSON (Modo mock o API REST)
             try {
                 JsonNode node = objectMapper.readTree(trimmed);
                 if (node.has("codigo") && node.get("codigo").asInt() != 200) {
@@ -346,7 +309,6 @@ public class GestoPagoCompraService {
     private BigDecimal determinarMonto(CompraServicioRequest request) {
         BigDecimal monto = request.getMonto();
 
-        // Consultar el catálogo local si el monto no fue especificado o para validar coherencia
         Optional<GestoPagoProducto> prodOpt = productoRepository.findById(request.getIdProducto());
         if (prodOpt.isEmpty()) {
             prodOpt = productoRepository.findByCodigoProducto(String.valueOf(request.getIdProducto()));
