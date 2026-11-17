@@ -27,8 +27,7 @@ public class CompraServicioRequest {
     @Size(min = 10, max = 20, message = "El teléfono debe tener entre 10 y 20 caracteres.")
     private String telefono;
 
-    @NotBlank(message = "La referencia es obligatoria.")
-    @Size(min = 1, max = 100, message = "La referencia debe contener entre 1 y 100 caracteres.")
+    @Size(max = 100, message = "La referencia no puede exceder 100 caracteres.")
     private String referencia;
 
     @Positive(message = "El monto debe ser estrictamente mayor a 0.")

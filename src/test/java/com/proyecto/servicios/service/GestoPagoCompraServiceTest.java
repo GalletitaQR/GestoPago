@@ -133,7 +133,7 @@ class GestoPagoCompraServiceTest {
         when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
 
         String respuestaGestoPagoJson = "{\"codigo\":200,\"mensaje\":\"Transaccion Exitosa\",\"folio\":\"TX-9999\"}";
-        when(transaccionClient.sendTx(eq("Bearer mock-bearer-token"), eq("application/json"), anyString(), eq("test-api-key"), any()))
+        when(transaccionClient.sendTx(eq("Bearer mock-bearer-token"), eq("test-api-key"), any()))
                 .thenReturn(respuestaGestoPagoJson);
 
         Cuenta cuentaDebitada = Cuenta.builder()
@@ -157,7 +157,7 @@ class GestoPagoCompraServiceTest {
 
         verify(pinService).validarPin("juan.perez@banco.com", "123456");
         verify(tokenService).obtenerBearerTokenValido();
-        verify(transaccionClient).sendTx(anyString(), anyString(), anyString(), anyString(), any());
+        verify(transaccionClient).sendTx(anyString(), any(), any());
         verify(cuentaService).debitarSaldo("74201234567890", new BigDecimal("100.00"));
         verify(transaccionRepository).save(any(GestoPagoTransaccion.class));
     }
@@ -236,7 +236,7 @@ class GestoPagoCompraServiceTest {
         doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
         when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
 
-        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+        when(transaccionClient.sendTx(anyString(), any(), any()))
                 .thenThrow(new RuntimeException("Connection timed out"));
 
         ReglaNegocioException ex = assertThrows(ReglaNegocioException.class, () ->
@@ -266,7 +266,7 @@ class GestoPagoCompraServiceTest {
                 " <MENSAJE>Por el momento el carrier no responde, favor de intentar mas tarde.</MENSAJE>" +
                 "</AUTORIZACION>";
 
-        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+        when(transaccionClient.sendTx(anyString(), any(), any()))
                 .thenReturn(xmlRechazoCarrier);
 
         ReglaNegocioException ex = assertThrows(ReglaNegocioException.class, () ->
@@ -296,7 +296,7 @@ class GestoPagoCompraServiceTest {
                 " <MENSAJE>Transaccion Exitosa</MENSAJE>" +
                 "</AUTORIZACION>";
 
-        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+        when(transaccionClient.sendTx(anyString(), any(), any()))
                 .thenReturn(xmlExitoso);
 
         Cuenta cuentaDebitada = Cuenta.builder()

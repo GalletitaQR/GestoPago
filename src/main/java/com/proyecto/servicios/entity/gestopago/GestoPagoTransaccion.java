@@ -41,7 +41,7 @@ public class GestoPagoTransaccion {
     @Column(name = "hora_local", nullable = false, length = 15)
     private String horaLocal;
 
-    @Column(name = "referencia", nullable = false, length = 100)
+    @Column(name = "referencia", length = 100)
     private String referencia;
 
     @Column(name = "monto_pago", nullable = false, precision = 15, scale = 2)

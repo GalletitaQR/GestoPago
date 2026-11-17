@@ -2,7 +2,6 @@ package com.proyecto.servicios.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 import com.proyecto.servicios.client.GestoPagoTransaccionClient;
 import com.proyecto.servicios.config.security.SecurityHelper;
 import com.proyecto.servicios.entity.banco.Cliente;
@@ -17,7 +16,6 @@ import com.proyecto.servicios.exception.banco.ReglaNegocioException;
 import com.proyecto.servicios.exception.banco.UsuarioInactivoException;
 import com.proyecto.servicios.model.gestopago.CompraResponseDto;
 import com.proyecto.servicios.model.gestopago.CompraServicioRequest;
-import com.proyecto.servicios.model.gestopago.GestoPagoAutorizacionXmlResponse;
 import com.proyecto.servicios.model.gestopago.GestoPagoTxRequest;
 import com.proyecto.servicios.repositorys.banco.CuentaRepository;
 import com.proyecto.servicios.repositorys.banco.UsuarioRepository;
@@ -31,12 +29,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -155,36 +154,34 @@ public class GestoPagoCompraService {
                 ? request.getUnidad().trim()
                 : unidadDefault;
 
-        String cadenaAFirmar = String.format("%d|%d|%s|%s|%s|%.2f|%s|%s",
-                request.getIdProducto(),
-                request.getIdServicio(),
-                request.getTelefono().trim(),
-                horaLocal,
-                request.getReferencia().trim(),
-                montoFinal.doubleValue(),
-                upc,
-                unidad
-        );
-
-        String firmaAes;
-        try {
-            firmaAes = AesEncryption.encrypt(cadenaAFirmar, aesKey, aesIv);
-            log.info("Firma AES generada correctamente para UPC={}", upc);
-        } catch (Exception e) {
-            log.error("Error al generar firma AES con algoritmo CBC/PKCS5Padding: {}", e.getMessage(), e);
-            throw new ReglaNegocioException("Error de seguridad al generar el cifrado de la transacción: " + e.getMessage());
-        }
+        boolean esServicio = (request.getReferencia() != null && !request.getReferencia().trim().isBlank());
+        String referenciaFinal = esServicio ? request.getReferencia().trim() : null;
+        Double montoPagoFinal = esServicio ? montoFinal.doubleValue() : null;
 
         GestoPagoTxRequest txPayload = GestoPagoTxRequest.builder()
                 .idProducto(request.getIdProducto())
                 .idServicio(request.getIdServicio())
                 .telefono(request.getTelefono().trim())
                 .horaLocal(horaLocal)
-                .referencia(request.getReferencia().trim())
-                .montoPago(montoFinal.doubleValue())
+                .referencia(referenciaFinal)
+                .montoPago(montoPagoFinal)
                 .upc(upc)
                 .unidad(unidad)
                 .build();
+
+        String firmaAes;
+        try {
+            String jsonPayload = objectMapper.writeValueAsString(txPayload);
+            firmaAes = AesEncryption.encrypt(jsonPayload, aesKey, aesIv);
+            log.info("Firma AES generada correctamente para UPC={}", upc);
+        } catch (Exception e) {
+            log.error("Error al generar firma AES con algoritmo CBC/PKCS5Padding: {}", e.getMessage(), e);
+            throw new ReglaNegocioException("Error de seguridad al generar el cifrado de la transacción: " + e.getMessage());
+        }
+
+        MultiValueMap<String, String> formParams = new LinkedMultiValueMap<>();
+        formParams.add("random", String.valueOf(System.currentTimeMillis()));
+        formParams.add("signed", firmaAes);
 
         String respuestaGestoPagoRaw = "";
         Object respuestaObj = null;
@@ -195,12 +192,12 @@ public class GestoPagoCompraService {
             } else {
                 respuestaGestoPagoRaw = transaccionClient.sendTx(
                         "Bearer " + bearerToken,
-                        "application/json",
-                        firmaAes,
-                        apiKey,
-                        txPayload
+                        (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : null,
+                        formParams
                 );
             }
+
+            log.info("Respuesta cruda de GestoPago sendTx: {}", respuestaGestoPagoRaw);
 
             try {
                 respuestaObj = objectMapper.readValue(respuestaGestoPagoRaw, Object.class);
@@ -214,7 +211,7 @@ public class GestoPagoCompraService {
             String detalleError = fe.contentUTF8();
             log.error("Error Feign al consumir GestoPago sendTx.do: HTTP {} - {}", fe.status(), detalleError);
 
-            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, firmaAes,
+            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
                     "RECHAZADA", "HTTP " + fe.status() + ": " + detalleError);
 
             throw new ReglaNegocioException("La transacción fue rechazada por la plataforma GestoPago: " +
@@ -222,14 +219,14 @@ public class GestoPagoCompraService {
         } catch (ReglaNegocioException rne) {
             log.warn("Transacción rechazada por el proveedor GestoPago/Carrier: {}", rne.getMessage());
 
-            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, firmaAes,
+            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
                     "RECHAZADA", respuestaGestoPagoRaw);
 
             throw rne;
         } catch (Exception ex) {
             log.error("Error de comunicación inesperado con GestoPago sendTx.do: {}", ex.getMessage(), ex);
 
-            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, firmaAes,
+            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
                     "ERROR_COMUNICACION", ex.getMessage());
 
             throw new ReglaNegocioException("No se pudo completar la transacción con GestoPago: " + ex.getMessage());
@@ -238,7 +235,7 @@ public class GestoPagoCompraService {
         BigDecimal saldoAnterior = cuenta.getSaldo();
         Cuenta cuentaActualizada = cuentaService.debitarSaldo(cuenta.getNumeroCuenta(), montoFinal);
 
-        registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, firmaAes,
+        registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
                 "EXITOSA", respuestaGestoPagoRaw);
 
         return CompraResponseDto.builder()
@@ -261,32 +258,44 @@ public class GestoPagoCompraService {
 
         String trimmed = rawResponse.trim();
         if (trimmed.startsWith("<")) {
-            try {
-                XmlMapper xmlMapper = new XmlMapper();
-                GestoPagoAutorizacionXmlResponse xmlResp = xmlMapper.readValue(trimmed, GestoPagoAutorizacionXmlResponse.class);
-                if (xmlResp != null) {
-                    String numAut = xmlResp.getNumAutorizacion() != null ? xmlResp.getNumAutorizacion().trim() : null;
-                    String codigoMensaje = xmlResp.getCodigoMensaje() != null ? xmlResp.getCodigoMensaje().trim() : null;
-                    String msg = (xmlResp.getMensaje() != null && !xmlResp.getMensaje().isBlank())
-                            ? xmlResp.getMensaje().trim()
-                            : "Transacción no autorizada por el proveedor.";
+            boolean esAprobada = trimmed.contains("<CODIGO>01</CODIGO>") ||
+                    trimmed.contains("<CODIGO> 01 </CODIGO>") ||
+                    trimmed.contains("<CODIGO_MENSAJE>00</CODIGO_MENSAJE>") ||
+                    trimmed.contains("<CODIGO>00</CODIGO>");
 
-                    if (numAut == null || "-1".equals(numAut) || numAut.startsWith("-") || "0".equals(numAut)) {
-                        log.warn("Transacción GestoPago rechazada: numAutorizacion={}, codigoMensaje={}, mensaje={}",
-                                numAut, codigoMensaje, msg);
-                        throw new ReglaNegocioException("La transacción fue rechazada por el proveedor: " + msg);
+            if (esAprobada && !trimmed.contains("<NUM_AUTORIZACION>-1</NUM_AUTORIZACION>")) {
+                log.info("GestoPago autorizó la transacción exitosamente con código de éxito.");
+                return;
+            }
+
+            String msg = "Por el momento el carrier no responde, favor de intentar mas tarde.";
+            int textStart = trimmed.indexOf("<TEXTO>");
+            int textEnd = trimmed.indexOf("</TEXTO>");
+            if (textStart != -1 && textEnd != -1) {
+                String subText = trimmed.substring(textStart + 7, textEnd).trim();
+                if (!subText.isBlank()) {
+                    msg = subText;
+                }
+            } else {
+                int msgStart = trimmed.indexOf("<MENSAJE>");
+                int msgEnd = trimmed.indexOf("</MENSAJE>");
+                if (msgStart != -1 && msgEnd != -1) {
+                    String sub = trimmed.substring(msgStart + 9, msgEnd).trim();
+                    if (!sub.isBlank() && !sub.contains("<")) {
+                        msg = sub;
                     }
                 }
-            } catch (ReglaNegocioException rne) {
-                throw rne;
-            } catch (Exception e) {
-                log.error("Error al procesar XML de respuesta GestoPago: {}", e.getMessage());
-                if (trimmed.contains("<NUM_AUTORIZACION>-1</NUM_AUTORIZACION>") ||
-                        trimmed.contains("<NUM_AUTORIZACION> -1</NUM_AUTORIZACION>") ||
-                        trimmed.contains("-1</NUM_AUTORIZACION>")) {
-                    throw new ReglaNegocioException("La transacción fue rechazada por el carrier / GestoPago: Por el momento el carrier no responde.");
-                }
             }
+
+            if (trimmed.contains("<NUM_AUTORIZACION>-1</NUM_AUTORIZACION>") ||
+                    trimmed.contains("<NUM_AUTORIZACION> -1</NUM_AUTORIZACION>") ||
+                    trimmed.contains("<CODIGO_MENSAJE>03</CODIGO_MENSAJE>") ||
+                    trimmed.contains("<CODIGO>02</CODIGO>") ||
+                    trimmed.contains("<CODIGO>03</CODIGO>") ||
+                    trimmed.contains("<AUTORIZACION>")) {
+                throw new ReglaNegocioException("La transacción fue rechazada por el proveedor: " + msg);
+            }
+            return;
         } else if (trimmed.startsWith("{")) {
             try {
                 JsonNode node = objectMapper.readTree(trimmed);
@@ -329,7 +338,7 @@ public class GestoPagoCompraService {
     }
 
     private void registrarTransaccion(String numeroCuenta, String correoUsuario, GestoPagoTxRequest payload,
-                                      String firmaAes, String estatus, String respuesta) {
+                                      BigDecimal montoCobrado, String firmaAes, String estatus, String respuesta) {
         try {
             GestoPagoTransaccion tx = GestoPagoTransaccion.builder()
                     .numeroCuenta(numeroCuenta)
@@ -338,8 +347,8 @@ public class GestoPagoCompraService {
                     .idServicio(payload.getIdServicio())
                     .telefono(payload.getTelefono())
                     .horaLocal(payload.getHoraLocal())
-                    .referencia(payload.getReferencia())
-                    .montoPago(BigDecimal.valueOf(payload.getMontoPago()))
+                    .referencia(payload.getReferencia() != null ? payload.getReferencia() : "")
+                    .montoPago(montoCobrado)
                     .upc(payload.getUpc())
                     .unidad(payload.getUnidad())
                     .firmaAes(firmaAes)
