@@ -278,7 +278,9 @@ En la pestaña **Environment** de tu Web Service en Render, añade las siguiente
 | `GESTOPAGO_AUTH_ID_DISTRIBUIDOR` | ID de distribuidor asignado |
 | `GESTOPAGO_AUTH_CODIGO_DISPOSITIVO`| Código de dispositivo |
 | `GESTOPAGO_AUTH_PASSWORD` | Contraseña del servicio externo |
-| `GESTOPAGO_AUTH_API_KEY` | Llave API de GestoPago |
+| `GESTOPAGO_AUTH_API_KEY` | Llave API de GestoPago, si fue asignada |
+| `GESTOPAGO_AES_KEY` | Llave AES del proveedor en Base64 (32 bytes decodificados) |
+| `GESTOPAGO_AES_IV` | IV AES del proveedor en Base64 (16 bytes decodificados) |
 | `PORT` | `8080` (Puerto estándar en Render) |
 
 ---
@@ -305,9 +307,21 @@ SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/puntored
 SPRING_DATASOURCE_USERNAME=postgres
 SPRING_DATASOURCE_PASSWORD=admin
 REDIS_URL=redis://localhost:6379
-JWT_SECRET=ClaveSecretaSuperSeguraParaGenerarTokensJWTEmpleadaEnElBanco123456!
+JWT_SECRET=REPLACE_WITH_A_RANDOM_SECRET_OF_AT_LEAST_64_CHARACTERS
 JWT_EXPIRATION_MS=86400000
 ```
+
+### Integración GestoPago
+
+Usa `.env.example` como plantilla, copia a `.env` y sustituye los placeholders por valores emitidos para tu cuenta. No subas `.env` al repositorio. La API de productos permite como máximo tres consultas diarias al proveedor, así que sincroniza solo cuando sea necesario:
+
+1. `GET /api/gestopago/getProductList` consulta el catálogo que ya está guardado en PostgreSQL; no llama al proveedor.
+2. `POST /api/gestopago/sync` solicita el catálogo al proveedor y solo actualiza la base de datos si la respuesta tiene código `01` y productos válidos. Un catálogo vacío o una respuesta errónea conserva los datos anteriores.
+3. `POST /api/gestopago/compra/ejecutar` envía la compra después de validar la sesión, el PIN, el producto y el saldo. Para recargas, no envíes `referencia`; para pagos de servicios, usa la referencia y el monto requeridos por el producto.
+
+En ambos flujos de compra se envían `idProducto`, `idServicio`, `telefono` y `pin`; `numeroCuenta` es opcional. En recargas (`tipoFront=1`), el monto debitado sale del precio del catálogo y `monto` puede omitirse; si se envía, debe coincidir con ese precio. En servicios (`tipoFront=2`), `referencia` y `monto` son obligatorios y el proveedor recibe el monto en `montoPago`.
+
+El cifrado de `sendTx.do` requiere una llave Base64 de 32 bytes y un IV Base64 de 16 bytes. No se aplican fallback, padding ni truncamiento a valores mal configurados. Solo el código `01` con ID de transacción y número de autorización confirma un pago; el código `02` lo rechaza. Los resultados ambiguos quedan `INDETERMINADA` y no se debita la cuenta. No reenvíes una operación indeterminada hasta verificarla con GestoPago. `GESTOPAGO_TX_MOCK_MODE=true` es solo para pruebas y no sustituye credenciales válidas de autenticación.
 
 ### 2. Comandos Gradle
 ```powershell

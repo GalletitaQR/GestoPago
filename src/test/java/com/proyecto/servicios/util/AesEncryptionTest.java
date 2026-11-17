@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("Pruebas Unitarias - AesEncryption (AES/CBC/PKCS5Padding)")
 class AesEncryptionTest {
 
-    private final String base64Key = Base64.getEncoder().encodeToString("1234567890123456".getBytes(StandardCharsets.UTF_8));
+    private final String base64Key = Base64.getEncoder().encodeToString("12345678901234567890123456789012".getBytes(StandardCharsets.UTF_8));
     private final String base64Iv = Base64.getEncoder().encodeToString("abcdefghijklmnop".getBytes(StandardCharsets.UTF_8));
 
     @Test
@@ -51,5 +51,14 @@ class AesEncryptionTest {
         String decrypted = AesEncryption.decrypt(encrypted, key32, base64Iv);
 
         assertEquals(text, decrypted);
+    }
+
+    @Test
+    @DisplayName("Debe rechazar llaves raw y tamaños no válidos en lugar de completarlos")
+    void testRejectsRawOrWrongSizedKeyAndIv() {
+        assertThrows(IllegalArgumentException.class,
+                () -> AesEncryption.encrypt("prueba", "12345678901234567890123456789012", base64Iv));
+        assertThrows(IllegalArgumentException.class,
+                () -> AesEncryption.encrypt("prueba", base64Key, Base64.getEncoder().encodeToString("short".getBytes(StandardCharsets.UTF_8))));
     }
 }

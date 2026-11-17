@@ -12,6 +12,8 @@ import com.proyecto.servicios.entity.gestopago.GestoPagoProducto;
 import com.proyecto.servicios.entity.gestopago.GestoPagoTransaccion;
 import com.proyecto.servicios.exception.banco.AccesoDenegadoException;
 import com.proyecto.servicios.exception.banco.CuentaNoEncontradaException;
+import com.proyecto.servicios.exception.banco.GestoPagoResultadoIndeterminadoException;
+import com.proyecto.servicios.exception.banco.GestoPagoRechazoException;
 import com.proyecto.servicios.exception.banco.ReglaNegocioException;
 import com.proyecto.servicios.exception.banco.UsuarioInactivoException;
 import com.proyecto.servicios.model.gestopago.CompraResponseDto;
@@ -24,6 +26,7 @@ import com.proyecto.servicios.repositorys.gestopago.GestoPagoTransaccionReposito
 import com.proyecto.servicios.service.banco.CuentaService;
 import com.proyecto.servicios.util.AesEncryption;
 import feign.FeignException;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,15 +37,37 @@ import org.springframework.util.MultiValueMap;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 @Slf4j
 public class GestoPagoCompraService {
 
     private static final DateTimeFormatter HORA_LOCAL_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final Pattern XML_CODIGO_PATTERN = Pattern.compile(
+            "<(?:CODIGO|CODIGO_MENSAJE)>\\s*([^<]+?)\\s*</(?:CODIGO|CODIGO_MENSAJE)>",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern XML_AUTORIZACION_PATTERN = Pattern.compile(
+            "<NUM_AUTORIZACION>\\s*([^<]+?)\\s*</NUM_AUTORIZACION>",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern XML_ID_TX_PATTERN = Pattern.compile(
+            "<ID_TX>\\s*([^<]+?)\\s*</ID_TX>",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern XML_TEXTO_PATTERN = Pattern.compile(
+            "<TEXTO>\\s*(.*?)\\s*</TEXTO>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern XML_MENSAJE_PATTERN = Pattern.compile(
+            "<MENSAJE>\\s*(.*?)\\s*</MENSAJE>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
 
     @Autowired
     private SecurityHelper securityHelper;
@@ -74,13 +99,13 @@ public class GestoPagoCompraService {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @Value("${gestopago.crypto.key:HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=}")
+    @Value("${gestopago.crypto.key:}")
     private String aesKey;
 
-    @Value("${gestopago.crypto.iv:p5ldmBPdd/9pjC0bDC/nSg==}")
+    @Value("${gestopago.crypto.iv:}")
     private String aesIv;
 
-    @Value("${gestopago.auth.api-key:YSX1HpAFum4TpCecyFBxs4eIjAlbhKqK6fpcSQp8}")
+    @Value("${gestopago.auth.api-key:}")
     private String apiKey;
 
     @Value("${gestopago.tx.unidad-default:083}")
@@ -89,7 +114,10 @@ public class GestoPagoCompraService {
     @Value("${gestopago.tx.mock-mode:false}")
     private boolean mockMode;
 
-    @Transactional
+    @Transactional(noRollbackFor = {
+            GestoPagoResultadoIndeterminadoException.class,
+            GestoPagoRechazoException.class
+    })
     public CompraResponseDto procesarCompra(CompraServicioRequest request) {
         log.info("Iniciando flujo de compra para producto={} y servicio={}", request.getIdProducto(), request.getIdServicio());
 
@@ -133,7 +161,8 @@ public class GestoPagoCompraService {
                     " no está disponible para operaciones. Estatus actual: " + cuenta.getEstatus());
         }
 
-        BigDecimal montoFinal = determinarMonto(request);
+        GestoPagoProducto producto = obtenerProducto(request);
+        BigDecimal montoFinal = determinarMonto(request, producto);
 
         if (cuenta.getSaldo().compareTo(montoFinal) < 0) {
             throw new ReglaNegocioException(String.format(
@@ -146,21 +175,21 @@ public class GestoPagoCompraService {
         String bearerToken = tokenService.obtenerBearerTokenValido();
         log.info("Token de autorización GestoPago verificado exitosamente.");
 
-        String horaLocal = LocalDateTime.now().format(HORA_LOCAL_FORMATTER);
+        String horaLocal = LocalDateTime.now(ZoneId.of("America/Mexico_City")).format(HORA_LOCAL_FORMATTER);
         String upc = (request.getUpc() != null && !request.getUpc().isBlank())
                 ? request.getUpc().trim()
-                : "UPC" + (System.currentTimeMillis() % 10000000000L);
+                : "UPC" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         String unidad = (request.getUnidad() != null && !request.getUnidad().isBlank())
                 ? request.getUnidad().trim()
                 : unidadDefault;
 
-        boolean esServicio = (request.getReferencia() != null && !request.getReferencia().trim().isBlank());
+        boolean esServicio = producto.getTipoFront() == 2;
         String referenciaFinal = esServicio ? request.getReferencia().trim() : null;
-        Double montoPagoFinal = esServicio ? montoFinal.doubleValue() : null;
+        BigDecimal montoPagoFinal = esServicio ? request.getMonto() : null;
 
         GestoPagoTxRequest txPayload = GestoPagoTxRequest.builder()
-                .idProducto(request.getIdProducto())
-                .idServicio(request.getIdServicio())
+                .idProducto(Integer.valueOf(producto.getCodigoProducto()))
+                .idServicio(producto.getIdServicio())
                 .telefono(request.getTelefono().trim())
                 .horaLocal(horaLocal)
                 .referencia(referenciaFinal)
@@ -180,7 +209,7 @@ public class GestoPagoCompraService {
         }
 
         MultiValueMap<String, String> formParams = new LinkedMultiValueMap<>();
-        formParams.add("random", String.valueOf(System.currentTimeMillis()));
+        formParams.add("random", java.util.UUID.randomUUID().toString().replace("-", ""));
         formParams.add("signed", firmaAes);
 
         String respuestaGestoPagoRaw = "";
@@ -188,7 +217,11 @@ public class GestoPagoCompraService {
         try {
             if (mockMode) {
                 log.info("[MOCK MODE ACTIVADO] Simulando respuesta exitosa de GestoPago sendTx");
-                respuestaGestoPagoRaw = String.format("{\"codigo\":200,\"mensaje\":\"Transaccion exitosa simulada\",\"folio\":\"FOL-%s\"}", upc);
+                respuestaGestoPagoRaw = String.format(
+                        "<RESPONSE><ID_TX>MOCK-%s</ID_TX><NUM_AUTORIZACION>1</NUM_AUTORIZACION>"
+                                + "<MENSAJE><CODIGO>01</CODIGO><TEXTO>Transacción simulada</TEXTO></MENSAJE></RESPONSE>",
+                        upc
+                );
             } else {
                 respuestaGestoPagoRaw = transaccionClient.sendTx(
                         "Bearer " + bearerToken,
@@ -196,8 +229,6 @@ public class GestoPagoCompraService {
                         formParams
                 );
             }
-
-            log.info("Respuesta cruda de GestoPago sendTx: {}", respuestaGestoPagoRaw);
 
             try {
                 respuestaObj = objectMapper.readValue(respuestaGestoPagoRaw, Object.class);
@@ -208,14 +239,16 @@ public class GestoPagoCompraService {
             validarRespuestaGestoPago(respuestaGestoPagoRaw);
 
         } catch (FeignException fe) {
-            String detalleError = fe.contentUTF8();
-            log.error("Error Feign al consumir GestoPago sendTx.do: HTTP {} - {}", fe.status(), detalleError);
-
+            log.error("Error Feign al consumir GestoPago sendTx.do: HTTP {}", fe.status());
             registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
-                    "RECHAZADA", "HTTP " + fe.status() + ": " + detalleError);
+                    "INDETERMINADA", "HTTP " + fe.status());
 
-            throw new ReglaNegocioException("La transacción fue rechazada por la plataforma GestoPago: " +
-                    (detalleError.isBlank() ? fe.getMessage() : detalleError));
+            throw new GestoPagoResultadoIndeterminadoException(
+                    "No se pudo confirmar el resultado de GestoPago. No reenvíes la operación hasta verificarla con el proveedor.");
+        } catch (GestoPagoResultadoIndeterminadoException e) {
+            registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
+                    "INDETERMINADA", respuestaGestoPagoRaw);
+            throw e;
         } catch (ReglaNegocioException rne) {
             log.warn("Transacción rechazada por el proveedor GestoPago/Carrier: {}", rne.getMessage());
 
@@ -227,9 +260,10 @@ public class GestoPagoCompraService {
             log.error("Error de comunicación inesperado con GestoPago sendTx.do: {}", ex.getMessage(), ex);
 
             registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
-                    "ERROR_COMUNICACION", ex.getMessage());
+                    "INDETERMINADA", "Error de comunicación; resultado sin confirmar.");
 
-            throw new ReglaNegocioException("No se pudo completar la transacción con GestoPago: " + ex.getMessage());
+            throw new GestoPagoResultadoIndeterminadoException(
+                    "No se pudo confirmar el resultado de GestoPago. No reenvíes la operación hasta verificarla con el proveedor.");
         }
 
         BigDecimal saldoAnterior = cuenta.getSaldo();
@@ -258,83 +292,109 @@ public class GestoPagoCompraService {
 
         String trimmed = rawResponse.trim();
         if (trimmed.startsWith("<")) {
-            boolean esAprobada = trimmed.contains("<CODIGO>01</CODIGO>") ||
-                    trimmed.contains("<CODIGO> 01 </CODIGO>") ||
-                    trimmed.contains("<CODIGO_MENSAJE>00</CODIGO_MENSAJE>") ||
-                    trimmed.contains("<CODIGO>00</CODIGO>");
-
-            if (esAprobada && !trimmed.contains("<NUM_AUTORIZACION>-1</NUM_AUTORIZACION>")) {
+            String codigo = extraerGrupo(XML_CODIGO_PATTERN, trimmed);
+            String autorizacion = extraerGrupo(XML_AUTORIZACION_PATTERN, trimmed);
+            String idTransaccion = extraerGrupo(XML_ID_TX_PATTERN, trimmed);
+            if ("01".equals(codigo)
+                    && idTransaccion != null && !idTransaccion.isBlank() && !"-1".equals(idTransaccion)
+                    && autorizacion != null && !autorizacion.isBlank()
+                    && !"0".equals(autorizacion) && !"-1".equals(autorizacion)) {
                 log.info("GestoPago autorizó la transacción exitosamente con código de éxito.");
                 return;
             }
 
-            String msg = "Por el momento el carrier no responde, favor de intentar mas tarde.";
-            int textStart = trimmed.indexOf("<TEXTO>");
-            int textEnd = trimmed.indexOf("</TEXTO>");
-            if (textStart != -1 && textEnd != -1) {
-                String subText = trimmed.substring(textStart + 7, textEnd).trim();
-                if (!subText.isBlank()) {
-                    msg = subText;
-                }
-            } else {
-                int msgStart = trimmed.indexOf("<MENSAJE>");
-                int msgEnd = trimmed.indexOf("</MENSAJE>");
-                if (msgStart != -1 && msgEnd != -1) {
-                    String sub = trimmed.substring(msgStart + 9, msgEnd).trim();
-                    if (!sub.isBlank() && !sub.contains("<")) {
-                        msg = sub;
-                    }
+            String msg = extraerGrupo(XML_TEXTO_PATTERN, trimmed);
+            if (msg == null || msg.isBlank()) {
+                msg = extraerGrupo(XML_MENSAJE_PATTERN, trimmed);
+                if (msg != null) {
+                    msg = msg.replaceAll("<[^>]+>", "").trim();
                 }
             }
-
-            if (trimmed.contains("<NUM_AUTORIZACION>-1</NUM_AUTORIZACION>") ||
-                    trimmed.contains("<NUM_AUTORIZACION> -1</NUM_AUTORIZACION>") ||
-                    trimmed.contains("<CODIGO_MENSAJE>03</CODIGO_MENSAJE>") ||
-                    trimmed.contains("<CODIGO>02</CODIGO>") ||
-                    trimmed.contains("<CODIGO>03</CODIGO>") ||
-                    trimmed.contains("<AUTORIZACION>")) {
-                throw new ReglaNegocioException("La transacción fue rechazada por el proveedor: " + msg);
+            if (msg == null || msg.isBlank()) {
+                msg = "GestoPago no confirmó la autorización de la transacción.";
             }
-            return;
+            if ("02".equals(codigo)) {
+                throw new GestoPagoRechazoException("La transacción fue rechazada por el proveedor: " + msg);
+            }
+            throw resultadoIndeterminado(msg);
         } else if (trimmed.startsWith("{")) {
             try {
                 JsonNode node = objectMapper.readTree(trimmed);
-                if (node.has("codigo") && node.get("codigo").asInt() != 200) {
-                    String msg = node.has("mensaje") ? node.get("mensaje").asText() : "Error en transacción";
-                    throw new ReglaNegocioException("La transacción fue rechazada: " + msg);
+                String codigo = node.has("codigo") ? node.get("codigo").asText() : null;
+                String codigoMensaje = node.has("CODIGO_MENSAJE") ? node.get("CODIGO_MENSAJE").asText() : null;
+                String idTransaccion = node.has("ID_TX") ? node.get("ID_TX").asText() : null;
+                String autorizacion = node.has("NUM_AUTORIZACION") ? node.get("NUM_AUTORIZACION").asText() : null;
+                boolean exitosa = ("01".equals(codigo) || "01".equals(codigoMensaje))
+                        && idTransaccion != null && !idTransaccion.isBlank() && !"-1".equals(idTransaccion)
+                        && autorizacion != null && !autorizacion.isBlank()
+                        && !"0".equals(autorizacion) && !"-1".equals(autorizacion);
+                if (exitosa) {
+                    return;
                 }
-                if (node.has("NUM_AUTORIZACION") && "-1".equals(node.get("NUM_AUTORIZACION").asText().trim())) {
-                    String msg = node.has("MENSAJE") ? node.get("MENSAJE").asText() : "Rechazado por el carrier";
-                    throw new ReglaNegocioException("La transacción fue rechazada por el proveedor: " + msg);
+                String msg = node.has("mensaje")
+                        ? node.get("mensaje").asText()
+                        : "GestoPago no confirmó la autorización de la transacción.";
+                if ("02".equals(codigo) || "02".equals(codigoMensaje)) {
+                    throw new GestoPagoRechazoException("La transacción fue rechazada por el proveedor: " + msg);
                 }
-            } catch (ReglaNegocioException rne) {
-                throw rne;
-            } catch (Exception e) {
-                log.warn("No se pudo parsear JSON de respuesta GestoPago: {}", e.getMessage());
+                throw resultadoIndeterminado(msg);
+            } catch (JsonProcessingException e) {
+                throw resultadoIndeterminado("GestoPago devolvió una respuesta JSON no válida.");
             }
         }
+        throw resultadoIndeterminado("GestoPago devolvió una respuesta de transacción no reconocida.");
     }
 
-    private BigDecimal determinarMonto(CompraServicioRequest request) {
-        BigDecimal monto = request.getMonto();
+    private GestoPagoResultadoIndeterminadoException resultadoIndeterminado(String mensaje) {
+        return new GestoPagoResultadoIndeterminadoException(
+                "El resultado de GestoPago es indeterminado (" + mensaje
+                        + "). No reenvíes la operación hasta verificarla con el proveedor.");
+    }
 
-        Optional<GestoPagoProducto> prodOpt = productoRepository.findById(request.getIdProducto());
-        if (prodOpt.isEmpty()) {
-            prodOpt = productoRepository.findByCodigoProducto(String.valueOf(request.getIdProducto()));
+    private GestoPagoProducto obtenerProducto(CompraServicioRequest request) {
+        GestoPagoProducto producto = productoRepository.findByCodigoProducto(String.valueOf(request.getIdProducto()))
+                .orElseThrow(() -> new ReglaNegocioException("El producto no existe en el catálogo local. Sincroniza el catálogo e inténtalo de nuevo."));
+        if (!Boolean.TRUE.equals(producto.getActivo())) {
+            throw new ReglaNegocioException("El producto seleccionado no está activo en el catálogo GestoPago.");
         }
 
-        if (prodOpt.isPresent()) {
-            GestoPagoProducto producto = prodOpt.get();
-            if (producto.getPrecio() != null && producto.getPrecio().compareTo(BigDecimal.ZERO) > 0) {
-                monto = producto.getPrecio();
-                log.info("Monto obtenido del catálogo para producto {}: ${}", producto.getCodigoProducto(), monto);
+        if (producto.getIdServicio() == null || !producto.getIdServicio().equals(request.getIdServicio())) {
+            throw new ReglaNegocioException("El idServicio no corresponde al producto seleccionado en el catálogo GestoPago.");
+        }
+        if (producto.getTipoFront() == null || (producto.getTipoFront() != 1 && producto.getTipoFront() != 2)) {
+            throw new ReglaNegocioException("El tipo de operación del producto no es compatible con sendTx.");
+        }
+        return producto;
+    }
+
+    private BigDecimal determinarMonto(CompraServicioRequest request, GestoPagoProducto producto) {
+        boolean esServicio = producto.getTipoFront() == 2;
+        if (esServicio) {
+            if (request.getReferencia() == null || request.getReferencia().isBlank()) {
+                throw new ReglaNegocioException("La referencia es obligatoria para este servicio.");
             }
+            if (request.getMonto() == null || request.getMonto().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new ReglaNegocioException("El monto de pago debe ser mayor a cero para este servicio.");
+            }
+            return request.getMonto();
         }
 
-        if (monto == null || monto.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new ReglaNegocioException("El monto a pagar debe ser mayor a cero. Especifique el monto o seleccione un producto con precio fijado.");
+        if (request.getReferencia() != null && !request.getReferencia().isBlank()) {
+            throw new ReglaNegocioException("Este producto es una recarga; no envíes referencia.");
         }
-        return monto;
+        BigDecimal montoCatalogo = producto.getPrecio();
+        if (montoCatalogo == null || montoCatalogo.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ReglaNegocioException("El producto de recarga no tiene un precio válido en el catálogo.");
+        }
+        if (request.getMonto() != null && request.getMonto().compareTo(montoCatalogo) != 0) {
+            throw new ReglaNegocioException("El monto indicado no coincide con el precio del producto en el catálogo.");
+        }
+        return montoCatalogo;
+    }
+
+    private String extraerGrupo(Pattern pattern, String texto) {
+        Matcher matcher = pattern.matcher(texto);
+        return matcher.find() ? matcher.group(1).trim() : null;
     }
 
     private void registrarTransaccion(String numeroCuenta, String correoUsuario, GestoPagoTxRequest payload,

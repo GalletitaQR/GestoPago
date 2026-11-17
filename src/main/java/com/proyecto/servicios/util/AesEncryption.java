@@ -1,6 +1,5 @@
 package com.proyecto.servicios.util;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.Cipher;
@@ -9,19 +8,20 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
-@Slf4j
 @Component
 public class AesEncryption {
 
     private static final String ALGORITHM = "AES/CBC/PKCS5Padding";
     private static final String KEY_SPEC = "AES";
+    private static final int AES_KEY_LENGTH = 32;
+    private static final int AES_IV_LENGTH = 16;
 
     public static String encrypt(String plainText, String base64Key, String base64Iv) throws Exception {
         if (plainText == null) {
             return null;
         }
-        byte[] keyBytes = parseKeyOrIv(base64Key, 16);
-        byte[] ivBytes = parseKeyOrIv(base64Iv, 16);
+        byte[] keyBytes = parseBase64Value(base64Key, AES_KEY_LENGTH, "AES key");
+        byte[] ivBytes = parseBase64Value(base64Iv, AES_IV_LENGTH, "AES IV");
 
         SecretKeySpec secretKeySpec = new SecretKeySpec(keyBytes, KEY_SPEC);
         IvParameterSpec ivParameterSpec = new IvParameterSpec(ivBytes);
@@ -37,8 +37,8 @@ public class AesEncryption {
         if (cipherText == null) {
             return null;
         }
-        byte[] keyBytes = parseKeyOrIv(base64Key, 16);
-        byte[] ivBytes = parseKeyOrIv(base64Iv, 16);
+        byte[] keyBytes = parseBase64Value(base64Key, AES_KEY_LENGTH, "AES key");
+        byte[] ivBytes = parseBase64Value(base64Iv, AES_IV_LENGTH, "AES IV");
 
         SecretKeySpec secretKeySpec = new SecretKeySpec(keyBytes, KEY_SPEC);
         IvParameterSpec ivParameterSpec = new IvParameterSpec(ivBytes);
@@ -51,25 +51,21 @@ public class AesEncryption {
         return new String(decryptedBytes, StandardCharsets.UTF_8);
     }
 
-    private static byte[] parseKeyOrIv(String input, int defaultLength) {
+    private static byte[] parseBase64Value(String input, int expectedLength, String name) {
         if (input == null || input.isBlank()) {
-            throw new IllegalArgumentException("La llave o el vector de inicialización (IV) no pueden ser nulos ni vacíos.");
+            throw new IllegalArgumentException(name + " must be configured as Base64.");
         }
+
+        byte[] decoded;
         try {
-            byte[] decoded = Base64.getDecoder().decode(input.trim());
-            if (decoded.length == 16 || decoded.length == 24 || decoded.length == 32) {
-                return decoded;
-            }
-        } catch (IllegalArgumentException ignored) {
+            decoded = Base64.getDecoder().decode(input.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(name + " is not valid Base64.", e);
         }
 
-        byte[] raw = input.trim().getBytes(StandardCharsets.UTF_8);
-        if (raw.length == 16 || raw.length == 24 || raw.length == 32) {
-            return raw;
+        if (decoded.length != expectedLength) {
+            throw new IllegalArgumentException(name + " must decode to exactly " + expectedLength + " bytes.");
         }
-
-        byte[] result = new byte[defaultLength];
-        System.arraycopy(raw, 0, result, 0, Math.min(raw.length, defaultLength));
-        return result;
+        return decoded;
     }
 }

@@ -35,6 +35,24 @@ public class GestoPagoProducto {
     @Column(name = "categoria", length = 100)
     private String categoria;
 
+    @Column(name = "id_servicio")
+    private Integer idServicio;
+
+    @Column(name = "id_cat_tipo_servicio")
+    private Integer idCatTipoServicio;
+
+    @Column(name = "tipo_front")
+    private Integer tipoFront;
+
+    @Column(name = "has_digito_verificador")
+    private Boolean hasDigitoVerificador;
+
+    @Column(name = "show_ayuda")
+    private Boolean showAyuda;
+
+    @Column(name = "tipo_referencia", length = 50)
+    private String tipoReferencia;
+
     @Column(name = "precio", precision = 12, scale = 2)
     private BigDecimal precio;
 

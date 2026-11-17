@@ -8,6 +8,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
+
 @Data
 @Builder
 @NoArgsConstructor
@@ -32,7 +34,7 @@ public class GestoPagoTxRequest {
     private String referencia;
 
     @JsonProperty("montoPago")
-    private Double montoPago;
+    private BigDecimal montoPago;
 
     @JsonProperty("upc")
     private String upc;
