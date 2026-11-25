@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/cuentas")
 @Validated
-@CrossOrigin(origins = "*")
 public class CuentaController {
 
     @Autowired

@@ -423,6 +423,8 @@ public class GestoPagoCompraService {
 
     @Transactional(readOnly = true)
     public List<GestoPagoTransaccion> consultarHistorialPorCuenta(String numeroCuenta) {
-        return transaccionRepository.findByNumeroCuentaOrderByFechaCreacionDesc(numeroCuenta);
+        return transaccionRepository.findByNumeroCuentaOrderByFechaCreacionDesc(numeroCuenta).stream()
+                .filter(tx -> "EXITOSA".equalsIgnoreCase(tx.getEstatus()))
+                .toList();
     }
 }

@@ -20,6 +20,7 @@ public class DomicilioDto {
     @Size(max = 20, message = "El número exterior no puede exceder 20 caracteres")
     private String numeroExterior;
 
+    @Size(max = 20, message = "El número interior no puede exceder 20 caracteres")
     private String numeroInterior;
 
     @NotBlank(message = "La colonia es obligatoria")

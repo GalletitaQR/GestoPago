@@ -68,6 +68,8 @@ public class ClienteRequestDto {
     @Pattern(regexp = "^\\d{10}$", message = "El teléfono móvil debe contener exactamente 10 dígitos")
     private String telefonoMovil;
 
+    @Size(max = 15, message = "El teléfono alternativo no puede exceder 15 dígitos")
+    @Pattern(regexp = "^\\d{7,15}$", message = "El teléfono alternativo debe contener entre 7 y 15 dígitos")
     private String telefonoAlternativo;
 
     @NotNull(message = "Los datos de domicilio son obligatorios")

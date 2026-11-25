@@ -16,4 +16,12 @@ public class LoginResponseDto {
     private Long usuarioId;
     private Long clienteId;
     private long expiracionMs;
+    @Builder.Default
+    private boolean requiere2fa = false;
+    @Builder.Default
+    private boolean configuracion2faRequerida = false;
+    @Builder.Default
+    private boolean requiereConfirmacionSesion = false;
+    private String challengeId;
+    private String provisioningUri;
 }

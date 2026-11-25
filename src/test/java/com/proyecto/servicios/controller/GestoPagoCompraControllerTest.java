@@ -10,6 +10,7 @@ import com.proyecto.servicios.model.gestopago.SolicitarPinRequest;
 import com.proyecto.servicios.repositorys.banco.UsuarioRepository;
 import com.proyecto.servicios.service.GestoPagoCompraService;
 import com.proyecto.servicios.service.PinAutorizacionService;
+import com.proyecto.servicios.service.banco.ActiveSessionService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +53,12 @@ class GestoPagoCompraControllerTest {
 
     @MockBean
     private UsuarioRepository usuarioRepository;
+
+    @MockBean
+    private com.proyecto.servicios.repositorys.banco.CuentaRepository cuentaRepository;
+
+    @MockBean
+    private ActiveSessionService activeSessionService;
 
     @Test
     @DisplayName("POST /api/gestopago/compra/solicitar-pin - Debe generar y enviar PIN exitosamente")

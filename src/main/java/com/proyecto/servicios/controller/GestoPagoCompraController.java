@@ -23,7 +23,6 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/gestopago/compra")
 @Validated
-@CrossOrigin(origins = "*")
 public class GestoPagoCompraController {
 
     @Autowired
@@ -34,6 +33,12 @@ public class GestoPagoCompraController {
 
     @Autowired
     private SecurityHelper securityHelper;
+
+    @Autowired
+    private com.proyecto.servicios.repositorys.banco.UsuarioRepository usuarioRepository;
+
+    @Autowired
+    private com.proyecto.servicios.repositorys.banco.CuentaRepository cuentaRepository;
 
     @PostMapping(value = "/solicitar-pin", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<GenericDataResponse<PinSolicitadoResponseDto>> solicitarPin(
@@ -71,15 +76,30 @@ public class GestoPagoCompraController {
         return ResponseEntity.ok(GenericDataResponse.exito("Compra procesada exitosamente.", resultado));
     }
 
-    @PostMapping(value = "/historial", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PostMapping(value = "/historial", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<GenericDataResponse<List<GestoPagoTransaccion>>> consultarHistorial(
-            @RequestBody Map<String, String> request) {
+            @RequestBody(required = false) Map<String, String> request) {
 
-        String numeroCuenta = request.get("numeroCuenta");
+        String numeroCuenta = (request != null) ? request.get("numeroCuenta") : null;
+        if (numeroCuenta == null || numeroCuenta.isBlank()) {
+            String correoAutenticado = securityHelper.obtenerCorreoAutenticado();
+            if (correoAutenticado != null && !correoAutenticado.isBlank()) {
+                var usuario = usuarioRepository.findByCorreo(correoAutenticado).orElse(null);
+                if (usuario != null && usuario.getCliente() != null) {
+                    var cuentas = cuentaRepository.findByClienteId(usuario.getCliente().getId());
+                    numeroCuenta = cuentas.stream()
+                            .filter(c -> c.getEstatus() == com.proyecto.servicios.entity.banco.EstatusCuenta.ACTIVA)
+                            .map(com.proyecto.servicios.entity.banco.Cuenta::getNumeroCuenta)
+                            .findFirst()
+                            .orElse(null);
+                }
+            }
+        }
+
         if (numeroCuenta == null || numeroCuenta.isBlank()) {
             return ResponseEntity.badRequest().body(new GenericDataResponse<>(
                     HttpStatus.BAD_REQUEST.value(),
-                    "El número de cuenta es obligatorio en el cuerpo de la petición.",
+                    "No se pudo determinar el número de cuenta bancaria activa.",
                     null
             ));
         }

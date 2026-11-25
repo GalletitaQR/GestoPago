@@ -2,6 +2,7 @@ package com.proyecto.servicios.config.security;
 
 import com.proyecto.servicios.entity.banco.Usuario;
 import com.proyecto.servicios.repositorys.banco.UsuarioRepository;
+import com.proyecto.servicios.service.banco.ActiveSessionService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,6 +29,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Autowired
     private UsuarioRepository usuarioRepository;
 
+    @Autowired
+    private ActiveSessionService activeSessionService;
+
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
@@ -38,9 +42,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String token = authHeader.substring(7);
                 if (jwtService.validarToken(token)) {
                     String correo = jwtService.obtenerCorreoDesdeToken(token);
+                    Long usuarioId = jwtService.obtenerUsuarioIdDesdeToken(token);
+                    String idSesion = jwtService.obtenerIdSesionDesdeToken(token);
                     Optional<Usuario> usuarioOpt = usuarioRepository.findByCorreo(correo);
 
-                    if (usuarioOpt.isPresent() && Boolean.TRUE.equals(usuarioOpt.get().getActivo())) {
+                    if (usuarioOpt.isPresent()
+                            && usuarioOpt.get().getId().equals(usuarioId)
+                            && Boolean.TRUE.equals(usuarioOpt.get().getActivo())
+                            && (usuarioOpt.get().getCliente() == null
+                                || Boolean.TRUE.equals(usuarioOpt.get().getCliente().getActivo()))
+                            && activeSessionService.esSesionActiva(usuarioId, idSesion)) {
                         Usuario usuario = usuarioOpt.get();
                         UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                                 usuario.getCorreo(),

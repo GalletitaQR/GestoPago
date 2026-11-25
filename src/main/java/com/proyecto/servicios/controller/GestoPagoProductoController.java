@@ -11,7 +11,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/gestopago")
-@CrossOrigin(origins = "*")
 public class GestoPagoProductoController {
 
     private final GestoPagoProductoSyncService productoSyncService;

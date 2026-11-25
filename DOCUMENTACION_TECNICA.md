@@ -92,7 +92,12 @@ erDiagram
 Por directrices de seguridad contra vulnerabilidades IDOR, la API no expone identificadores en la ruta (`@PathVariable`). Toda operación se gestiona mediante el cuerpo (`@RequestBody`) evaluando el atributo `bandera`:
 
 ### Autenticación (`/auth`)
-- `POST /auth/login`: Autentica al usuario (correo + password) y devuelve el token JWT Bearer dentro de un objeto `GenericDataResponse<LoginResponseDto>`.
+- `POST /auth/login`: Valida correo y contraseña y crea un reto temporal; no devuelve JWT en esta etapa. Para nuevos usuarios también devuelve `provisioningUri` para registrar Google Authenticator.
+- `POST /auth/2fa/verificar`: Recibe `challengeId` y el código TOTP de seis dígitos. Al validarlo, completa el alta del segundo factor (primer acceso) y devuelve el JWT Bearer dentro de `GenericDataResponse<LoginResponseDto>`, salvo que haya una sesión activa.
+- `POST /auth/sesion/reemplazar`: Recibe `challengeId` después de que se validó el TOTP y solo tras confirmación del usuario revoca la sesión anterior y entrega un token nuevo.
+- `POST /auth/logout`: Revoca el JWT de la sesión activa; el filtro rechaza tokens revocados o reemplazados.
+
+El secreto TOTP se persiste cifrado con AES-GCM; la clave deriva de `JWT_SECRET`, que debe configurarse aleatoriamente (mínimo 64 caracteres) y mantenerse estable entre reinicios y despliegues. El backend no inicia si el secreto falta o es demasiado corto. Los retos y sesiones se guardan en Redis con respaldo local para modo de desarrollo. Para ejecutar varias instancias se requiere Redis disponible. La migración `V7__add_totp_two_factor.sql` agrega los campos de enrolamiento a `usuarios`.
 
 ### Clientes (`/clientes`)
 - `POST /clientes`: Registro de cliente con Bean Validation (Retorna HTTP 201 y `GenericDataResponse<ClienteResponseDto>`).
@@ -143,6 +148,12 @@ Por directrices de seguridad contra vulnerabilidades IDOR, la API no expone iden
   - **Paso 3:** Genera la firma/cifrado de seguridad mediante algoritmo AES en modo CBC con padding PKCS5Padding (`AesEncryption`).
   - **Paso 4:** Envía la transacción a `POST /sistema/service/sendTx.do`, debita el monto de la cuenta bancaria tras respuesta favorable y registra la auditoría.
 - `POST /api/gestopago/compra/historial`: Consulta el historial de transacciones registradas para un número de cuenta.
+
+### Cliente Flutter web y móvil
+
+El proyecto independiente `..\pwa_prueba\` (hermano del backend) genera una misma aplicación Flutter para web/PWA, Android e iOS. Inicia en la ruta `/login` y enlaza el registro con `POST /clientes`; el backend crea cliente, cuenta y usuario. Consume directamente `/auth/login`, `/auth/2fa/verificar`, `/api/gestopago/getProductList` y las rutas de compra e historial descritas arriba. La URL base del backend es configurable en el formulario de acceso; web usa `http://localhost:8080` como valor inicial y el emulador Android usa `http://10.0.2.2:8080`.
+
+Para ejecutarlo desde la carpeta del backend: `cd ..\pwa_prueba`, `flutter pub get`, `flutter run -d chrome` o `flutter run -d android`. Para crear los archivos web de producción: `flutter build web`. En producción, sirve la PWA y el backend por HTTPS y ajusta `APP_CORS_ALLOWED_ORIGINS` al origen web exacto.
 
 ---
 

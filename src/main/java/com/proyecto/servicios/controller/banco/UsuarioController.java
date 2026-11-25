@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/usuarios")
 @Validated
-@CrossOrigin(origins = "*")
 public class UsuarioController {
 
     @Autowired
