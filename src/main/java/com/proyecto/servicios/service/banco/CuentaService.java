@@ -109,4 +109,59 @@ public class CuentaService {
                 .fechaActualizacion(cuenta.getFechaActualizacion())
                 .build();
     }
+
+    @Transactional(readOnly = true)
+    public Object consultarPorBandera(com.proyecto.servicios.model.banco.CuentaConsultaRequest request) {
+        log.info("Consultando cuenta bancaria por bandera: {}", request.getBandera());
+        switch (request.getBandera()) {
+            case 1:
+                if (request.getNumeroCuenta() == null || request.getNumeroCuenta().isBlank()) {
+                    throw new ReglaNegocioException("El número de cuenta es obligatorio para la bandera 1.");
+                }
+                return obtenerCuentaPorNumero(request.getNumeroCuenta().trim());
+            case 2:
+                if (request.getNumeroCuenta() == null || request.getNumeroCuenta().isBlank()) {
+                    throw new ReglaNegocioException("El número de cuenta es obligatorio para la bandera 2.");
+                }
+                BigDecimal saldo = obtenerSaldo(request.getNumeroCuenta().trim());
+                java.util.Map<String, Object> map = new java.util.HashMap<>();
+                map.put("numeroCuenta", request.getNumeroCuenta().trim());
+                map.put("saldo", saldo);
+                return map;
+            case 3:
+                return obtenerCuentasActivas();
+            default:
+                throw new ReglaNegocioException("Bandera de consulta de cuenta inválida: " + request.getBandera());
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<Cuenta> obtenerCuentasPorClienteId(Long clienteId) {
+        return cuentaRepository.findByClienteId(clienteId);
+    }
+
+    /**
+     * Valida el estado activo y fondos suficientes, y debita el monto de la cuenta bancaria.
+     */
+    @Transactional
+    public Cuenta debitarSaldo(String numeroCuenta, BigDecimal monto) {
+        if (monto == null || monto.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ReglaNegocioException("El monto a debitar debe ser mayor a cero.");
+        }
+        Cuenta cuenta = cuentaRepository.findByNumeroCuenta(numeroCuenta)
+                .orElseThrow(() -> new CuentaNoEncontradaException("Cuenta no encontrada con número: " + numeroCuenta));
+
+        if (cuenta.getEstatus() != EstatusCuenta.ACTIVA) {
+            throw new ReglaNegocioException("La cuenta bancaria " + numeroCuenta + " no se encuentra activa. Estado actual: " + cuenta.getEstatus());
+        }
+
+        if (cuenta.getSaldo().compareTo(monto) < 0) {
+            throw new ReglaNegocioException("Saldo insuficiente en la cuenta " + numeroCuenta + ". Saldo disponible: $" + cuenta.getSaldo() + ", monto requerido: $" + monto);
+        }
+
+        cuenta.setSaldo(cuenta.getSaldo().subtract(monto));
+        Cuenta actualizada = cuentaRepository.save(cuenta);
+        log.info("Débito exitoso en cuenta {}. Monto: ${}, Nuevo saldo: ${}", numeroCuenta, monto, actualizada.getSaldo());
+        return actualizada;
+    }
 }
