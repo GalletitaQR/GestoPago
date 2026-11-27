@@ -44,3 +44,5 @@ bin/
 
 #No enviar .env
 .env
+.env.*
+!.env.example

@@ -44,27 +44,27 @@ public class ClienteService {
      */
     @Transactional
     public ClienteResponseDto registrarCliente(ClienteRequestDto request) {
-        log.info("Iniciando registro de cliente con CURP: {} y RFC: {}", request.getCurp(), request.getRfc());
+        String curpNormalizada = request.getCurp().trim().toUpperCase();
+        String rfcNormalizado = request.getRfc().trim().toUpperCase();
+        String correoNormalizado = request.getCorreo().trim().toLowerCase();
+        log.info("Iniciando registro de cliente.");
 
         // 1. Validar Mayoría de Edad (18+ años)
         validarMayoriaDeEdad(request.getFechaNacimiento());
 
         // 2. Validar Unicidad de CURP
-        if (clienteRepository.existsByCurp(request.getCurp())) {
-            log.error("Ya existe un cliente registrado con la CURP: {}", request.getCurp());
-            throw new CurpDuplicadaException("Ya existe un cliente registrado con la CURP: " + request.getCurp());
+        if (clienteRepository.existsByCurp(curpNormalizada)) {
+            throw new CurpDuplicadaException("Ya existe un cliente registrado con esa CURP.");
         }
 
         // 3. Validar Unicidad de RFC
-        if (clienteRepository.existsByRfc(request.getRfc())) {
-            log.error("Ya existe un cliente registrado con el RFC: {}", request.getRfc());
-            throw new RfcDuplicadoException("Ya existe un cliente registrado con el RFC: " + request.getRfc());
+        if (clienteRepository.existsByRfc(rfcNormalizado)) {
+            throw new RfcDuplicadoException("Ya existe un cliente registrado con ese RFC.");
         }
 
         // 4. Validar Unicidad de Correo Electrónico
-        if (clienteRepository.existsByCorreo(request.getCorreo())) {
-            log.error("Ya existe un cliente registrado con el correo: {}", request.getCorreo());
-            throw new CorreoDuplicadoException("Ya existe un cliente registrado con el correo: " + request.getCorreo());
+        if (clienteRepository.existsByCorreo(correoNormalizado)) {
+            throw new CorreoDuplicadoException("Ya existe un cliente registrado con ese correo.");
         }
 
         // 5. Crear Entidad Cliente
@@ -74,12 +74,12 @@ public class ClienteService {
                 .apellidoPaterno(request.getApellidoPaterno().trim())
                 .apellidoMaterno(request.getApellidoMaterno().trim())
                 .fechaNacimiento(request.getFechaNacimiento())
-                .curp(request.getCurp().trim().toUpperCase())
-                .rfc(request.getRfc().trim().toUpperCase())
+                .curp(curpNormalizada)
+                .rfc(rfcNormalizado)
                 .sexo(request.getSexo())
                 .nacionalidad(request.getNacionalidad().trim())
                 .estadoCivil(request.getEstadoCivil())
-                .correo(request.getCorreo().trim().toLowerCase())
+                .correo(correoNormalizado)
                 .telefonoMovil(request.getTelefonoMovil().trim())
                 .telefonoAlternativo(request.getTelefonoAlternativo() != null ? request.getTelefonoAlternativo().trim() : null)
                 .ocupacion(request.getOcupacion().trim())

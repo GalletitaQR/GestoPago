@@ -31,6 +31,13 @@ public class Usuario {
     @Column(name = "password", nullable = false, length = 255)
     private String password;
 
+    @Column(name = "totp_secret", length = 128)
+    private String totpSecret;
+
+    @Column(name = "totp_enabled", nullable = false)
+    @Builder.Default
+    private Boolean totpEnabled = false;
+
     @Column(name = "activo", nullable = false)
     @Builder.Default
     private Boolean activo = true;

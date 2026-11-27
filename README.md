@@ -223,10 +223,9 @@ La documentación se genera automáticamente mediante **Springdoc OpenAPI** e in
 - **OpenAPI JSON Spec:** `http://localhost:8080/v3/api-docs`
 
 ### Cómo probar endpoints protegidos en Swagger:
-1. Dirígete a la sección **Autenticación** y ejecuta `POST /auth/login`.
-2. Copia el token retornado en el campo `datos.token`.
-3. Haz clic en el botón superior **Authorize 🔓** en Swagger UI.
-4. Pega el token y presiona **Authorize**. Ahora todos los endpoints se invocarán con el encabezado `Authorization: Bearer <token>`.
+1. Ejecuta `POST /auth/login` con correo y contraseña. En el primer acceso recibirás un `provisioningUri`; escanéalo con Google Authenticator.
+2. Ejecuta `POST /auth/2fa/verificar` con `challengeId` y el código de seis dígitos. Si existe una sesión activa, confirma el reemplazo mediante `POST /auth/sesion/reemplazar`.
+3. Copia el JWT de la respuesta final (`datos.token`) en el botón **Authorize** de Swagger UI para invocar rutas protegidas.
 
 ---
 
@@ -278,7 +277,9 @@ En la pestaña **Environment** de tu Web Service en Render, añade las siguiente
 | `GESTOPAGO_AUTH_ID_DISTRIBUIDOR` | ID de distribuidor asignado |
 | `GESTOPAGO_AUTH_CODIGO_DISPOSITIVO`| Código de dispositivo |
 | `GESTOPAGO_AUTH_PASSWORD` | Contraseña del servicio externo |
-| `GESTOPAGO_AUTH_API_KEY` | Llave API de GestoPago |
+| `GESTOPAGO_AUTH_API_KEY` | Llave API de GestoPago, si fue asignada |
+| `GESTOPAGO_AES_KEY` | Llave AES del proveedor en Base64 (32 bytes decodificados) |
+| `GESTOPAGO_AES_IV` | IV AES del proveedor en Base64 (16 bytes decodificados) |
 | `PORT` | `8080` (Puerto estándar en Render) |
 
 ---
@@ -305,9 +306,49 @@ SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/puntored
 SPRING_DATASOURCE_USERNAME=postgres
 SPRING_DATASOURCE_PASSWORD=admin
 REDIS_URL=redis://localhost:6379
-JWT_SECRET=ClaveSecretaSuperSeguraParaGenerarTokensJWTEmpleadaEnElBanco123456!
+JWT_SECRET=REPLACE_WITH_A_RANDOM_SECRET_OF_AT_LEAST_64_CHARACTERS
 JWT_EXPIRATION_MS=86400000
+APP_CORS_ALLOWED_ORIGINS=http://localhost:5000,http://127.0.0.1:5000,http://localhost:8081
 ```
+
+Genera `JWT_SECRET` aleatoriamente y nunca uses el placeholder; el backend se niega a iniciar si falta o tiene menos de 64 caracteres. Mantén su valor estable para poder verificar JWT y descifrar las semillas TOTP existentes.
+
+### Integración GestoPago
+
+Usa `.env.example` como plantilla, copia a `.env` y sustituye los placeholders por valores emitidos para tu cuenta. No subas `.env` al repositorio. La API de productos permite como máximo tres consultas diarias al proveedor, así que sincroniza solo cuando sea necesario:
+
+1. `GET /api/gestopago/getProductList` consulta el catálogo que ya está guardado en PostgreSQL; no llama al proveedor.
+2. `POST /api/gestopago/sync` solicita el catálogo al proveedor y solo actualiza la base de datos si la respuesta tiene código `01` y productos válidos. Un catálogo vacío o una respuesta errónea conserva los datos anteriores.
+3. `POST /api/gestopago/compra/ejecutar` envía la compra después de validar la sesión, el PIN, el producto y el saldo. Para recargas, no envíes `referencia`; para pagos de servicios, usa la referencia y el monto requeridos por el producto.
+
+En ambos flujos de compra se envían `idProducto`, `idServicio`, `telefono` y `pin`; `numeroCuenta` es opcional. En recargas (`tipoFront=1`), el monto debitado sale del precio del catálogo y `monto` puede omitirse; si se envía, debe coincidir con ese precio. En servicios (`tipoFront=2`), `referencia` y `monto` son obligatorios y el proveedor recibe el monto en `montoPago`.
+
+El cifrado de `sendTx.do` requiere una llave Base64 de 32 bytes y un IV Base64 de 16 bytes. No se aplican fallback, padding ni truncamiento a valores mal configurados. Solo el código `01` con ID de transacción y número de autorización confirma un pago; el código `02` lo rechaza. Los resultados ambiguos quedan `INDETERMINADA` y no se debita la cuenta. No reenvíes una operación indeterminada hasta verificarla con GestoPago. `GESTOPAGO_TX_MOCK_MODE=true` es solo para pruebas y no sustituye credenciales válidas de autenticación.
+
+### Doble factor con Google Authenticator
+
+El inicio de sesión ahora se completa en dos pasos:
+
+1. `POST /auth/login` valida correo y contraseña. La primera vez devuelve `requiere2fa`, `challengeId` y `provisioningUri`, sin emitir un JWT.
+2. Escanea el QR de `provisioningUri` con Google Authenticator o una app TOTP compatible y envía el código de seis dígitos en `POST /auth/2fa/verificar` (`challengeId`, `codigo`).
+3. Solo después de validar el código el backend entrega el JWT. Si ya hay sesión vigente en otro dispositivo, solicita confirmación y revoca la anterior en `POST /auth/sesion/reemplazar`.
+4. `POST /auth/logout` revoca la sesión activa. Los JWT anteriores dejan de ser válidos al cerrar sesión o reemplazarla. El reto caduca en cinco minutos y se limita a cinco intentos.
+
+La semilla TOTP se guarda cifrada en PostgreSQL. La clave de cifrado se deriva de `JWT_SECRET`; conserva el mismo valor después de desplegar para que los usuarios puedan seguir verificando sus códigos. Flyway aplica la migración `V7__add_totp_two_factor.sql`.
+
+### Aplicación Flutter web y móvil
+
+La app separada está en `..\pwa_prueba\`, como hermana de este backend. Flutter la compila para web, Android e iOS; implementa login con TOTP, alta de clientes, catálogo desde PostgreSQL, compra mediante las rutas existentes (con PIN de autorización por correo) e historial de compras exitosas.
+
+```powershell
+cd ..\pwa_prueba
+flutter pub get
+flutter run -d chrome --web-port=3000
+```
+
+Para Android, ejecuta `flutter run -d android`. En emulador Android la URL inicial del backend es `http://10.0.2.2:8080`; en web es `http://localhost:8080`. En desarrollo web, CORS permite `localhost` y `127.0.0.1` en cualquier puerto (incluido el puerto aleatorio de Flutter); otros orígenes deben añadirse explícitamente a `APP_CORS_ALLOWED_ORIGINS`. En un teléfono físico configura la IP local de la computadora que ejecuta el backend y añade ese origen a la lista. Android permite HTTP solo en builds de desarrollo; para publicar y para iOS usa un backend HTTPS. Para compilar la PWA: `flutter build web`.
+
+El backend valida otra vez los campos del registro (incluida la mayoría de edad, CURP/RFC, correo, teléfonos, domicilio y complejidad de contraseña), normaliza correo e identificadores antes de revisar duplicados y no guarda contraseñas en texto claro. CORS permite solo los orígenes configurados; `APP_CORS_ALLOWED_ORIGINS` debe incluir el origen real de despliegue. Producción debe usar HTTPS.
 
 ### 2. Comandos Gradle
 ```powershell

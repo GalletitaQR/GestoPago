@@ -1,6 +1,7 @@
 package com.proyecto.servicios.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.proyecto.servicios.client.GestoPagoTransaccionClient;
 import com.proyecto.servicios.config.security.SecurityHelper;
 import com.proyecto.servicios.entity.banco.Cliente;
@@ -17,6 +18,7 @@ import com.proyecto.servicios.repositorys.banco.UsuarioRepository;
 import com.proyecto.servicios.repositorys.gestopago.GestoPagoProductoRepository;
 import com.proyecto.servicios.repositorys.gestopago.GestoPagoTransaccionRepository;
 import com.proyecto.servicios.service.banco.CuentaService;
+import com.proyecto.servicios.util.AesEncryption;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.util.MultiValueMap;
 
 import java.math.BigDecimal;
 import java.util.Collections;
@@ -77,13 +80,14 @@ class GestoPagoCompraServiceTest {
     private Cliente cliente;
     private Cuenta cuenta;
     private CompraServicioRequest request;
+    private GestoPagoProducto producto;
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(compraService, "aesKey", "R2VzdG9QYWdvS2V5MjAyNg==");
-        ReflectionTestUtils.setField(compraService, "aesIv", "R2VzdG9QYWdvSVZfMjAyNg==");
+        ReflectionTestUtils.setField(compraService, "aesKey", "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=");
+        ReflectionTestUtils.setField(compraService, "aesIv", "p5ldmBPdd/9pjC0bDC/nSg==");
         ReflectionTestUtils.setField(compraService, "apiKey", "test-api-key");
-        ReflectionTestUtils.setField(compraService, "unidadDefault", "SucursalCentro");
+        ReflectionTestUtils.setField(compraService, "unidadDefault", "083");
         ReflectionTestUtils.setField(compraService, "mockMode", false);
 
         cliente = Cliente.builder()
@@ -119,6 +123,15 @@ class GestoPagoCompraServiceTest {
                 .upc("UPC789")
                 .unidad("SucursalCentro")
                 .build();
+
+        producto = GestoPagoProducto.builder()
+                .codigoProducto("123")
+                .idServicio(456)
+                .tipoFront(2)
+                .activo(true)
+                .precio(new BigDecimal("100.00"))
+                .build();
+        lenient().when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.of(producto));
     }
 
     @Test
@@ -127,14 +140,11 @@ class GestoPagoCompraServiceTest {
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
         when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
-        when(productoRepository.findById(123)).thenReturn(Optional.empty());
-        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
         doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
         when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
 
-        String respuestaGestoPagoJson = "{\"codigo\":200,\"mensaje\":\"Transaccion Exitosa\",\"folio\":\"TX-9999\"}";
-        when(transaccionClient.sendTx(eq("Bearer mock-bearer-token"), eq("application/json"), anyString(), eq("test-api-key"), any()))
-                .thenReturn(respuestaGestoPagoJson);
+        when(transaccionClient.sendTx(eq("Bearer mock-bearer-token"), eq("test-api-key"), any()))
+                .thenReturn(xmlRespuestaExitosa());
 
         Cuenta cuentaDebitada = Cuenta.builder()
                 .id(1L)
@@ -157,7 +167,7 @@ class GestoPagoCompraServiceTest {
 
         verify(pinService).validarPin("juan.perez@banco.com", "123456");
         verify(tokenService).obtenerBearerTokenValido();
-        verify(transaccionClient).sendTx(anyString(), anyString(), anyString(), anyString(), any());
+        verify(transaccionClient).sendTx(anyString(), any(), any());
         verify(cuentaService).debitarSaldo("74201234567890", new BigDecimal("100.00"));
         verify(transaccionRepository).save(any(GestoPagoTransaccion.class));
     }
@@ -165,13 +175,11 @@ class GestoPagoCompraServiceTest {
     @Test
     @DisplayName("Paso 1 - Debe fallar por saldo insuficiente y no consumir GestoPago ni debitar cuenta")
     void testProcesarCompraSaldoInsuficiente() {
-        cuenta.setSaldo(new BigDecimal("50.00")); // Saldo $50 < Monto $100
+        cuenta.setSaldo(new BigDecimal("50.00"));
 
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
         when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
-        when(productoRepository.findById(123)).thenReturn(Optional.empty());
-        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
 
         ReglaNegocioException ex = assertThrows(ReglaNegocioException.class, () ->
                 compraService.procesarCompra(request)
@@ -209,8 +217,6 @@ class GestoPagoCompraServiceTest {
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
         when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
-        when(productoRepository.findById(123)).thenReturn(Optional.empty());
-        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
 
         doThrow(new ReglaNegocioException("El PIN de autorización ingresado es incorrecto."))
                 .when(pinService).validarPin("juan.perez@banco.com", "123456");
@@ -231,21 +237,19 @@ class GestoPagoCompraServiceTest {
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
         when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
-        when(productoRepository.findById(123)).thenReturn(Optional.empty());
-        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
         doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
         when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
 
-        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+        when(transaccionClient.sendTx(anyString(), any(), any()))
                 .thenThrow(new RuntimeException("Connection timed out"));
 
         ReglaNegocioException ex = assertThrows(ReglaNegocioException.class, () ->
                 compraService.procesarCompra(request)
         );
 
-        assertTrue(ex.getMessage().contains("No se pudo completar la transacción con GestoPago"));
+        assertTrue(ex.getMessage().contains("No se pudo confirmar el resultado de GestoPago"));
         verify(cuentaService, never()).debitarSaldo(anyString(), any());
-        verify(transaccionRepository).save(argThat(tx -> "ERROR_COMUNICACION".equals(tx.getEstatus())));
+        verify(transaccionRepository).save(argThat(tx -> "INDETERMINADA".equals(tx.getEstatus())));
     }
 
     @Test
@@ -254,8 +258,6 @@ class GestoPagoCompraServiceTest {
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
         when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
-        when(productoRepository.findById(123)).thenReturn(Optional.empty());
-        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
         doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
         when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
 
@@ -266,7 +268,7 @@ class GestoPagoCompraServiceTest {
                 " <MENSAJE>Por el momento el carrier no responde, favor de intentar mas tarde.</MENSAJE>" +
                 "</AUTORIZACION>";
 
-        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+        when(transaccionClient.sendTx(anyString(), any(), any()))
                 .thenReturn(xmlRechazoCarrier);
 
         ReglaNegocioException ex = assertThrows(ReglaNegocioException.class, () ->
@@ -275,7 +277,7 @@ class GestoPagoCompraServiceTest {
 
         assertTrue(ex.getMessage().contains("Por el momento el carrier no responde"));
         verify(cuentaService, never()).debitarSaldo(anyString(), any());
-        verify(transaccionRepository).save(argThat(tx -> "RECHAZADA".equals(tx.getEstatus())));
+        verify(transaccionRepository).save(argThat(tx -> "INDETERMINADA".equals(tx.getEstatus())));
     }
 
     @Test
@@ -284,19 +286,18 @@ class GestoPagoCompraServiceTest {
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
         when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
-        when(productoRepository.findById(123)).thenReturn(Optional.empty());
-        when(productoRepository.findByCodigoProducto("123")).thenReturn(Optional.empty());
         doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
         when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
 
         String xmlExitoso = "<?xml version='1.0' encoding='UTF-8'?>" +
                 "<AUTORIZACION>" +
+                " <ID_TX>TX-837192</ID_TX>" +
                 " <NUM_AUTORIZACION>837192</NUM_AUTORIZACION>" +
-                " <CODIGO_MENSAJE>00</CODIGO_MENSAJE>" +
+                " <CODIGO_MENSAJE>01</CODIGO_MENSAJE>" +
                 " <MENSAJE>Transaccion Exitosa</MENSAJE>" +
                 "</AUTORIZACION>";
 
-        when(transaccionClient.sendTx(anyString(), anyString(), anyString(), anyString(), any()))
+        when(transaccionClient.sendTx(anyString(), any(), any()))
                 .thenReturn(xmlExitoso);
 
         Cuenta cuentaDebitada = Cuenta.builder()
@@ -314,5 +315,71 @@ class GestoPagoCompraServiceTest {
         assertEquals(new BigDecimal("400.00"), resultado.getNuevoSaldo());
         verify(cuentaService).debitarSaldo("74201234567890", new BigDecimal("100.00"));
         verify(transaccionRepository).save(argThat(tx -> "EXITOSA".equals(tx.getEstatus())));
+    }
+
+    @Test
+    @DisplayName("Una recarga envía los IDs del catálogo y omite referencia y montoPago")
+    void testRecargaEnvioSendTxSinReferenciaNiMontoPago() throws Exception {
+        producto.setTipoFront(1);
+        producto.setPrecio(new BigDecimal("10.00"));
+        request.setReferencia(null);
+        request.setMonto(new BigDecimal("10.00"));
+
+        when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
+        when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
+        when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
+        doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
+        when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
+        when(transaccionClient.sendTx(anyString(), any(), any())).thenAnswer(invocation -> {
+            MultiValueMap<String, String> form = invocation.getArgument(2);
+            String json = AesEncryption.decrypt(
+                    form.getFirst("signed"),
+                    "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=",
+                    "p5ldmBPdd/9pjC0bDC/nSg=="
+            );
+            JsonNode payload = objectMapper.readTree(json);
+            assertEquals(123, payload.get("idProducto").asInt());
+            assertEquals(456, payload.get("idServicio").asInt());
+            assertFalse(payload.has("referencia"));
+            assertFalse(payload.has("montoPago"));
+            return xmlRespuestaExitosa();
+        });
+        when(cuentaService.debitarSaldo("74201234567890", new BigDecimal("10.00")))
+                .thenReturn(Cuenta.builder()
+                        .id(1L)
+                        .numeroCuenta("74201234567890")
+                        .saldo(new BigDecimal("490.00"))
+                        .estatus(EstatusCuenta.ACTIVA)
+                        .cliente(cliente)
+                        .build());
+
+        CompraResponseDto resultado = compraService.procesarCompra(request);
+
+        assertEquals(new BigDecimal("10.00"), resultado.getMontoDebitado());
+        verify(transaccionClient).sendTx(anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Una recarga rechaza una referencia como RECARGA antes de llamar al proveedor")
+    void testRecargaRechazaReferencia() {
+        producto.setTipoFront(1);
+        producto.setPrecio(new BigDecimal("10.00"));
+        request.setMonto(new BigDecimal("10.00"));
+
+        when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
+        when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
+        when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
+
+        ReglaNegocioException exception = assertThrows(ReglaNegocioException.class,
+                () -> compraService.procesarCompra(request));
+
+        assertTrue(exception.getMessage().contains("no envíes referencia"));
+        verifyNoInteractions(pinService, tokenService, transaccionClient);
+        verify(cuentaService, never()).debitarSaldo(anyString(), any());
+    }
+
+    private String xmlRespuestaExitosa() {
+        return "<RESPONSE><ID_TX>TX-9999</ID_TX><NUM_AUTORIZACION>837192</NUM_AUTORIZACION>"
+                + "<MENSAJE><CODIGO>01</CODIGO><TEXTO>Transaccion Exitosa</TEXTO></MENSAJE></RESPONSE>";
     }
 }

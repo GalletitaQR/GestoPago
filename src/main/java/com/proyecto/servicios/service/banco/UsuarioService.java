@@ -56,7 +56,7 @@ public class UsuarioService {
      */
     @Transactional
     public UsuarioResponseDto crearUsuario(UsuarioCrearRequest request) {
-        log.info("Creando nuevo usuario para cliente ID: {} con correo: {}", request.getClienteId(), request.getCorreo());
+        log.info("Creando usuario para cliente ID: {}", request.getClienteId());
 
         Cliente cliente = clienteRepository.findById(request.getClienteId())
                 .orElseThrow(() -> new ClienteNoEncontradoException("No se encontró el cliente con ID: " + request.getClienteId()));
