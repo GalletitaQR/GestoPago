@@ -52,6 +52,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             && (usuarioOpt.get().getCliente() == null
                                 || Boolean.TRUE.equals(usuarioOpt.get().getCliente().getActivo()))
                             && activeSessionService.esSesionActiva(usuarioId, idSesion)) {
+                        activeSessionService.refrescarActividad(usuarioId, idSesion);
                         Usuario usuario = usuarioOpt.get();
                         UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                                 usuario.getCorreo(),

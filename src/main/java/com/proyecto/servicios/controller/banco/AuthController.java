@@ -57,6 +57,14 @@ public class AuthController {
                 "Si el correo está registrado, se ha enviado un código de verificación de 6 dígitos.", null));
     }
 
+    @PostMapping(value = "/password/recuperar/validar-codigo", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<GenericDataResponse<Void>> validarCodigoRecuperacionPassword(
+            @Valid @RequestBody ConfirmarRecuperar2faRequest request) {
+        authService.validarCodigoRecuperacionPassword(request.getCorreo(), request.getCodigo());
+        return ResponseEntity.ok(GenericDataResponse.exito(
+                "Código verificado correctamente. Ahora puedes ingresar tu nueva contraseña.", null));
+    }
+
     @PostMapping(value = "/password/recuperar/confirmar", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<GenericDataResponse<Void>> confirmarRecuperacionPassword(
             @Valid @RequestBody ConfirmarPasswordRequest request) {

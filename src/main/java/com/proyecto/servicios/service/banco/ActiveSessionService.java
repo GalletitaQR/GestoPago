@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +23,16 @@ public class ActiveSessionService {
     @Value("${jwt.expiration-ms:86400000}")
     private long expiracionJwtMs;
 
+    @Value("${app.session.inactivity-timeout-ms:180000}")
+    private long inactivityTimeoutMs = 180_000L;
+
+    private long obtenerTtlSesionMs() {
+        if (inactivityTimeoutMs > 0 && expiracionJwtMs > 0) {
+            return Math.min(inactivityTimeoutMs, expiracionJwtMs);
+        }
+        return inactivityTimeoutMs > 0 ? inactivityTimeoutMs : expiracionJwtMs;
+    }
+
     public boolean tieneSesionActiva(Long usuarioId) {
         if (redisTemplate != null) {
             try {
@@ -36,7 +45,7 @@ public class ActiveSessionService {
         }
         ActiveSession session = sesionesLocales.get(usuarioId);
         if (session == null) return false;
-        if (session.expiraEnEpoch() <= Instant.now().getEpochSecond()) {
+        if (session.expiraEnMs() <= System.currentTimeMillis()) {
             sesionesLocales.remove(usuarioId, session);
             return false;
         }
@@ -56,18 +65,40 @@ public class ActiveSessionService {
             }
         }
         ActiveSession session = sesionesLocales.get(usuarioId);
-        return session != null
-                && session.expiraEnEpoch() > Instant.now().getEpochSecond()
-                && idSesion.equals(session.idSesion());
+        if (session == null) return false;
+        if (session.expiraEnMs() <= System.currentTimeMillis()) {
+            sesionesLocales.remove(usuarioId, session);
+            return false;
+        }
+        return idSesion.equals(session.idSesion());
+    }
+
+    public void refrescarActividad(Long usuarioId, String idSesion) {
+        if (usuarioId == null || idSesion == null || idSesion.isBlank()) return;
+        long ttlMs = obtenerTtlSesionMs();
+        long expiraEnMs = System.currentTimeMillis() + ttlMs;
+        sesionesLocales.computeIfPresent(usuarioId, (k, existing) ->
+                idSesion.equals(existing.idSesion()) ? new ActiveSession(idSesion, expiraEnMs) : existing);
+        if (redisTemplate != null) {
+            try {
+                String redisSession = redisTemplate.opsForValue().get(clave(usuarioId));
+                if (idSesion.equals(redisSession)) {
+                    redisTemplate.expire(clave(usuarioId), ttlMs, TimeUnit.MILLISECONDS);
+                }
+            } catch (RuntimeException e) {
+                log.warn("No se pudo renovar el TTL de sesión en Redis: {}", e.getMessage());
+            }
+        }
     }
 
     public void registrar(Long usuarioId, String idSesion) {
-        long expiraEn = Instant.now().plusMillis(expiracionJwtMs).getEpochSecond();
-        sesionesLocales.put(usuarioId, new ActiveSession(idSesion, expiraEn));
+        long ttlMs = obtenerTtlSesionMs();
+        long expiraEnMs = System.currentTimeMillis() + ttlMs;
+        sesionesLocales.put(usuarioId, new ActiveSession(idSesion, expiraEnMs));
         if (redisTemplate != null) {
             try {
                 redisTemplate.opsForValue().set(
-                        clave(usuarioId), idSesion, expiracionJwtMs, TimeUnit.MILLISECONDS);
+                        clave(usuarioId), idSesion, ttlMs, TimeUnit.MILLISECONDS);
             } catch (RuntimeException e) {
                 log.warn("No se pudo guardar la sesión en Redis; se usará la caché local: {}", e.getMessage());
             }
@@ -89,6 +120,6 @@ public class ActiveSessionService {
         return REDIS_PREFIX + usuarioId;
     }
 
-    private record ActiveSession(String idSesion, long expiraEnEpoch) {
+    private record ActiveSession(String idSesion, long expiraEnMs) {
     }
 }
