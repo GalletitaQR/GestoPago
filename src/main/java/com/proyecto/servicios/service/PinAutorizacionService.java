@@ -76,7 +76,15 @@ public class PinAutorizacionService {
                 .build();
     }
 
+    public void verificarPinSinConsumir(String correo, String pinIngresado) {
+        verificarPinInterno(correo, pinIngresado, false);
+    }
+
     public void validarPin(String correo, String pinIngresado) {
+        verificarPinInterno(correo, pinIngresado, true);
+    }
+
+    private void verificarPinInterno(String correo, String pinIngresado, boolean consumir) {
         if (correo == null || correo.isBlank()) {
             throw new ReglaNegocioException("El correo del usuario es requerido para validar el PIN.");
         }
@@ -120,8 +128,12 @@ public class PinAutorizacionService {
             throw new ReglaNegocioException("El PIN de autorización ingresado es incorrecto.");
         }
 
-        removerPin(correoNormalizado);
-        log.info("PIN 2FA validado y consumido exitosamente para {}", correoNormalizado);
+        if (consumir) {
+            removerPin(correoNormalizado);
+            log.info("PIN 2FA validado y consumido exitosamente para {}", correoNormalizado);
+        } else {
+            log.info("PIN 2FA verificado correctamente (pendiente de confirmar cambio) para {}", correoNormalizado);
+        }
     }
 
     private void removerPin(String correoNormalizado) {
