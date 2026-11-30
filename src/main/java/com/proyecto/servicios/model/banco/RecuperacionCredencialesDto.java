@@ -35,9 +35,10 @@ public class RecuperacionCredencialesDto {
         private String codigo;
 
         @NotBlank(message = "La nueva contraseña es obligatoria.")
+        @Size(min = 8, max = 64, message = "La contraseña debe tener entre 8 y 64 caracteres.")
         @Pattern(
-                regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&!#%&'()*+,-./:;<=>?@\\[\\]^_`{|}~])[A-Za-z\\d@$!%*?&!#%&'()*+,-./:;<=>?@\\[\\]^_`{|}~]{8,}$",
-                message = "La contraseña debe contener mínimo 8 caracteres, al menos una mayúscula, una minúscula, un número y un carácter especial."
+                regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&!#%&'()*+,-./:;<=>?@\\[\\]^_`{|}~])[A-Za-z\\d@$!%*?&!#%&'()*+,-./:;<=>?@\\[\\]^_`{|}~]{8,64}$",
+                message = "La contraseña debe contener entre 8 y 64 caracteres, al menos una mayúscula, una minúscula, un número y un carácter especial."
         )
         private String nuevaPassword;
     }

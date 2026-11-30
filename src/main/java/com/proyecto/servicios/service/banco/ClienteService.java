@@ -285,10 +285,17 @@ public class ClienteService {
         if (fechaNacimiento == null) {
             throw new ReglaNegocioException("La fecha de nacimiento es obligatoria.");
         }
-        int edad = Period.between(fechaNacimiento, LocalDate.now()).getYears();
+        LocalDate hoy = LocalDate.now();
+        if (!fechaNacimiento.isBefore(hoy)) {
+            throw new ReglaNegocioException("La fecha de nacimiento debe ser anterior a la fecha actual.");
+        }
+        int edad = Period.between(fechaNacimiento, hoy).getYears();
         if (edad < 18) {
             log.warn("Intento de registro de menor de edad. Edad calculada: {}", edad);
             throw new ReglaNegocioException("El cliente debe ser mayor de edad (18 años o más). Edad actual: " + edad);
+        }
+        if (edad > 120) {
+            throw new ReglaNegocioException("La fecha de nacimiento ingresada no es válida.");
         }
     }
 

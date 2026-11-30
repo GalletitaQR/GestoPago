@@ -205,6 +205,19 @@ public class AuthService {
         pinService.generarYEnviarPin(correoLimpio, null, "Recuperación de segundo factor (2FA)");
     }
 
+    public void validarCodigoRecuperacionPassword(String correo, String codigo) {
+        if (correo == null || correo.isBlank() || codigo == null || codigo.isBlank()) {
+            throw new CredencialesInvalidasException("El correo y el código de verificación son obligatorios.");
+        }
+        String correoLimpio = correo.trim().toLowerCase();
+        Usuario usuario = usuarioRepository.findByCorreo(correoLimpio)
+                .orElseThrow(() -> new CredencialesInvalidasException("No existe un usuario activo con ese correo."));
+        if (!Boolean.TRUE.equals(usuario.getActivo())) {
+            throw new UsuarioInactivoException("El usuario se encuentra inactivo.");
+        }
+        pinService.verificarPinSinConsumir(correoLimpio, codigo);
+    }
+
     @Transactional
     public LoginResponseDto confirmarRecuperacion2fa(String correo, String codigo) {
         if (correo == null || correo.isBlank() || codigo == null || codigo.isBlank()) {
