@@ -351,12 +351,18 @@ public class UsuarioService {
         log.info("Contraseña actualizada exitosamente para el usuario ID: {}", id);
     }
 
+    @Autowired(required = false)
+    private ActiveSessionService activeSessionService;
+
     @Transactional
     public void desactivarUsuarioPorClienteId(Long clienteId) {
         usuarioRepository.findByClienteId(clienteId).ifPresent(usuario -> {
             usuario.setActivo(false);
             usuarioRepository.save(usuario);
             invalidarCache(usuario.getId());
+            if (activeSessionService != null) {
+                activeSessionService.revocar(usuario.getId());
+            }
             log.info("Usuario ID {} desactivado automáticamente por baja lógica del cliente ID {}.", usuario.getId(), clienteId);
         });
     }
