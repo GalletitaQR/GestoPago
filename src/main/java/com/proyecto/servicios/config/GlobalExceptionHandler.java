@@ -2,6 +2,7 @@ package com.proyecto.servicios.config;
 
 import com.proyecto.servicios.exception.banco.*;
 import com.proyecto.servicios.model.GenericResponse;
+import com.proyecto.servicios.model.GenericDataResponse;
 import com.proyecto.servicios.model.RecursoNoEncontradoException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 
 import java.util.stream.Collectors;
+import java.util.Map;
 
 @RestControllerAdvice
 @Slf4j
@@ -54,6 +56,24 @@ public class GlobalExceptionHandler {
     }
 
     // 400 - Reglas de Negocio o Contraseñas Inválidas o Parámetros Incorrectos
+    @ExceptionHandler(GestoPagoRechazoException.class)
+    public ResponseEntity<GenericDataResponse<Map<String, String>>> manejarRechazoGestoPago(
+            GestoPagoRechazoException ex) {
+        log.warn("Pago rechazado: UPC={}, producto={}, razón={}",
+                ex.getUpc(), ex.getProducto(), ex.getMessage());
+        Map<String, String> detalles = Map.of(
+                "razonRechazo", ex.getMessage(),
+                "upc", ex.getUpc() == null ? "" : ex.getUpc(),
+                "producto", ex.getProducto() == null ? "" : ex.getProducto(),
+                "leyenda", ex.getLeyenda() == null ? "" : ex.getLeyenda()
+        );
+        return ResponseEntity.badRequest().body(new GenericDataResponse<>(
+                HttpStatus.BAD_REQUEST.value(),
+                ex.getMessage(),
+                detalles
+        ));
+    }
+
     @ExceptionHandler({ReglaNegocioException.class, ContrasenaInvalidaException.class, IllegalArgumentException.class})
     public ResponseEntity<GenericResponse> manejarReglaNegocio(RuntimeException ex) {
         log.warn("Regla de negocio no satisfecha: {}", ex.getMessage());

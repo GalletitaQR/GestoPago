@@ -44,7 +44,7 @@ public class ClienteUpdateDto {
 
     @NotBlank(message = "La nacionalidad es obligatoria")
     @Size(min = 2, max = 50, message = "La nacionalidad debe contener entre 2 y 50 caracteres")
-    @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s]+$", message = "La nacionalidad solo debe contener letras y espacios")
+    @Pattern(regexp = "^[\\p{L}\\p{M}0-9][\\p{L}\\p{M}0-9 .,'()&/-]{1,49}$", message = "La nacionalidad contiene caracteres no permitidos")
     private String nacionalidad;
 
     @NotNull(message = "El estado civil es obligatorio")

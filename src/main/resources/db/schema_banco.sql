@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS domicilios (
     colonia             VARCHAR(100)    NOT NULL,
     municipio           VARCHAR(100)    NOT NULL,
     estado              VARCHAR(100)    NOT NULL,
-    codigo_postal       VARCHAR(5)      NOT NULL,
+    codigo_postal       VARCHAR(12)     NOT NULL,
     pais                VARCHAR(50)     NOT NULL
 );
 

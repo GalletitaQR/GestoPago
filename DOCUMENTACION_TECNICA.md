@@ -76,7 +76,7 @@ erDiagram
 
 | Rama Feature | Requerimiento Funcional | Descripción / Resumen de Implementación |
 | :--- | :--- | :--- |
-| `feature/01-registro-cliente` | **1. Registro de Cliente** | Registro completo con datos personales, contacto, domicilio e información laboral. Validaciones de edad (>=18), regex de CURP/RFC, teléfono de 10 dígitos y CP de 5 dígitos. |
+| `feature/01-registro-cliente` | **1. Registro de Cliente** | Registro completo en cinco pasos con validación en vivo, CURP sugerida a partir de datos personales, catálogo de ocupaciones y consulta de países/códigos postales. El CP acepta de 2 a 12 caracteres internacionalmente; México conserva su formato de cinco dígitos. |
 | `feature/02-creacion-cuenta` | **2. Creación Automática de Cuenta** | Creación automática de cuenta bancaria única (prefijo `7420` + 10 dígitos aleatorios), saldo inicial $0.00 (no negativo) y estatus `ACTIVA`. |
 | `feature/03-consulta-informacion` | **3. Consulta de Información** | Endpoints para consultar clientes por ID, CURP, RFC, Correo, Número de Cuenta, clientes activos y filtrado por rango de fechas. |
 | `feature/04-actualizacion-informacion` | **4. Actualización de Información** | Permite actualizar datos personales, contacto, domicilio y empleo. Bloquea estrictamente modificaciones a `CURP`, `RFC` y `numeroCuenta`. |
@@ -84,6 +84,10 @@ erDiagram
 | `feature/06-creacion-usuario` | **6. Creación Automática de Usuario** | Generación de usuario usando el correo del cliente. Cifrado de contraseña con **BCrypt** y validación de complejidad (8+ chars, mayúscula, minúscula, número y carácter especial). |
 | `feature/07-autenticacion-jwt` | **7. Inicio de Sesión (Login)** | Generación y validación de tokens JWT mediante `POST /auth/login`. Integración de filtro de seguridad `JwtAuthenticationFilter` en `SecurityConfig`. |
 | `feature/08-compra-gestopago` | **8. Flujo Transaccional de Compra GestoPago** | Validación previa (sesión, cuenta activa, saldo suficiente), 2FA por correo electrónico (PIN 6 dígitos en Redis/memoria), token Bearer GestoPago, firma/cifrado AES (CBC/PKCS5Padding), comunicación con `sendTx.do` y débito de cuenta bancaria. |
+
+El PWA obtiene el catálogo de países desde CountriesNow y consulta códigos postales con Zippopotam.us. El resultado postal sugiere estado, municipio/localidad y colonia; el usuario puede corregir esos campos. La CURP calculada es una sugerencia: la homoclave oficial debe verificarse con RENAPO.
+
+El PWA ofrece un catálogo de montos estimados para el ingreso mensual. Las respuestas de pago rechazado incluyen la razón, el UPC de la operación, el producto y su leyenda descriptiva; el UPC se envía al proveedor y se conserva en el registro de la transacción.
 
 ---
 

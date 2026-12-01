@@ -162,23 +162,32 @@ public class GestoPagoCompraService {
         }
 
         GestoPagoProducto producto = obtenerProducto(request);
-        BigDecimal montoFinal = determinarMonto(request, producto);
+        String upc = (request.getUpc() != null && !request.getUpc().isBlank())
+                ? request.getUpc().trim()
+                : "UPC" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        BigDecimal montoFinal;
+        try {
+            montoFinal = determinarMonto(request, producto);
+        } catch (ReglaNegocioException exception) {
+            throw rechazoConContexto(producto, upc, exception.getMessage());
+        }
 
         if (cuenta.getSaldo().compareTo(montoFinal) < 0) {
-            throw new ReglaNegocioException(String.format(
+            throw rechazoConContexto(producto, upc, String.format(
                     "Saldo insuficiente. La cuenta %s cuenta con $%.2f y el monto requerido es $%.2f.",
                     cuenta.getNumeroCuenta(), cuenta.getSaldo(), montoFinal));
         }
 
-        pinService.validarPin(usuario.getCorreo(), request.getPin());
+        try {
+            pinService.validarPin(usuario.getCorreo(), request.getPin());
+        } catch (ReglaNegocioException exception) {
+            throw rechazoConContexto(producto, upc, exception.getMessage());
+        }
 
         String bearerToken = tokenService.obtenerBearerTokenValido();
         log.info("Token de autorización GestoPago verificado exitosamente.");
 
         String horaLocal = LocalDateTime.now(ZoneId.of("America/Mexico_City")).format(HORA_LOCAL_FORMATTER);
-        String upc = (request.getUpc() != null && !request.getUpc().isBlank())
-                ? request.getUpc().trim()
-                : "UPC" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         String unidad = (request.getUnidad() != null && !request.getUnidad().isBlank())
                 ? request.getUnidad().trim()
                 : unidadDefault;
@@ -255,7 +264,7 @@ public class GestoPagoCompraService {
             registrarTransaccion(cuenta.getNumeroCuenta(), usuario.getCorreo(), txPayload, montoFinal, firmaAes,
                     "RECHAZADA", respuestaGestoPagoRaw);
 
-            throw rne;
+            throw rechazoConContexto(producto, upc, rne.getMessage());
         } catch (Exception ex) {
             log.error("Error de comunicación inesperado con GestoPago sendTx.do: {}", ex.getMessage(), ex);
 
@@ -283,6 +292,19 @@ public class GestoPagoCompraService {
                 .estatus("EXITOSA")
                 .respuestaGestoPago(respuestaObj)
                 .build();
+    }
+
+    private GestoPagoRechazoException rechazoConContexto(
+            GestoPagoProducto producto, String upc, String razon) {
+        String leyenda = producto.getDescripcion() == null || producto.getDescripcion().isBlank()
+                ? "Sin nota adicional para este producto."
+                : producto.getDescripcion();
+        return new GestoPagoRechazoException(
+                razon,
+                upc,
+                producto.getNombre(),
+                leyenda
+        );
     }
 
     private void validarRespuestaGestoPago(String rawResponse) {

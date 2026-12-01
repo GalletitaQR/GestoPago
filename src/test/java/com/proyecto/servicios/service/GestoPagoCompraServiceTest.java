@@ -11,6 +11,7 @@ import com.proyecto.servicios.entity.banco.Usuario;
 import com.proyecto.servicios.entity.gestopago.GestoPagoProducto;
 import com.proyecto.servicios.entity.gestopago.GestoPagoTransaccion;
 import com.proyecto.servicios.exception.banco.ReglaNegocioException;
+import com.proyecto.servicios.exception.banco.GestoPagoRechazoException;
 import com.proyecto.servicios.model.gestopago.CompraResponseDto;
 import com.proyecto.servicios.model.gestopago.CompraServicioRequest;
 import com.proyecto.servicios.repositorys.banco.CuentaRepository;
@@ -126,6 +127,8 @@ class GestoPagoCompraServiceTest {
 
         producto = GestoPagoProducto.builder()
                 .codigoProducto("123")
+                .nombre("Recarga de prueba")
+                .descripcion("Nota informativa de la recarga.")
                 .idServicio(456)
                 .tipoFront(2)
                 .activo(true)
@@ -278,6 +281,34 @@ class GestoPagoCompraServiceTest {
         assertTrue(ex.getMessage().contains("Por el momento el carrier no responde"));
         verify(cuentaService, never()).debitarSaldo(anyString(), any());
         verify(transaccionRepository).save(argThat(tx -> "INDETERMINADA".equals(tx.getEstatus())));
+    }
+
+    @Test
+    @DisplayName("El rechazo del proveedor incluye su razón, la leyenda y el UPC")
+    void testProcesarCompraRechazadaIncluyeContextoDelProducto() {
+        when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
+        when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
+        when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
+        doNothing().when(pinService).validarPin("juan.perez@banco.com", "123456");
+        when(tokenService.obtenerBearerTokenValido()).thenReturn("mock-bearer-token");
+        when(transaccionClient.sendTx(anyString(), any(), any())).thenReturn(
+                "<RESPONSE><ID_TX>-1</ID_TX><NUM_AUTORIZACION>-1</NUM_AUTORIZACION>"
+                        + "<MENSAJE><CODIGO>02</CODIGO><TEXTO>Referencia no válida</TEXTO></MENSAJE></RESPONSE>"
+        );
+
+        GestoPagoRechazoException exception = assertThrows(
+                GestoPagoRechazoException.class,
+                () -> compraService.procesarCompra(request)
+        );
+
+        assertEquals("UPC789", exception.getUpc());
+        assertEquals("Recarga de prueba", exception.getProducto());
+        assertEquals("Nota informativa de la recarga.", exception.getLeyenda());
+        assertTrue(exception.getMessage().contains("Referencia no válida"));
+        verify(cuentaService, never()).debitarSaldo(anyString(), any());
+        verify(transaccionRepository).save(argThat(tx ->
+                "RECHAZADA".equals(tx.getEstatus()) && "UPC789".equals(tx.getUpc())
+        ));
     }
 
     @Test
