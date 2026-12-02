@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS domicilios (
     calle               VARCHAR(100)    NOT NULL,
     numero_exterior     VARCHAR(20)     NOT NULL,
     numero_interior     VARCHAR(20),
-    colonia             VARCHAR(100)    NOT NULL,
+    colonia             VARCHAR(2000)   NOT NULL,
     municipio           VARCHAR(100)    NOT NULL,
     estado              VARCHAR(100)    NOT NULL,
     codigo_postal       VARCHAR(12)     NOT NULL,

@@ -29,6 +29,26 @@ public class ClienteController {
         );
     }
 
+    @PostMapping(value = "/validar-correo", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<GenericDataResponse<Boolean>> validarDisponibilidadCorreo(
+            @Valid @RequestBody CorreoDisponibleRequest request) {
+        boolean disponible = clienteService.correoDisponible(request.getCorreo());
+        String mensaje = disponible
+                ? "El correo está disponible."
+                : "El correo ya está registrado.";
+        return ResponseEntity.ok(GenericDataResponse.exito(mensaje, disponible));
+    }
+
+    @PostMapping(value = "/validar-curp", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<GenericDataResponse<Boolean>> validarDisponibilidadCurp(
+            @Valid @RequestBody CurpDisponibleRequest request) {
+        boolean disponible = clienteService.curpDisponible(request.getCurp());
+        String mensaje = disponible
+                ? "La CURP está disponible."
+                : "La CURP ya está registrada.";
+        return ResponseEntity.ok(GenericDataResponse.exito(mensaje, disponible));
+    }
+
     @PostMapping(value = "/consultar", produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<GenericDataResponse<Object>> consultarCliente(@Valid @RequestBody ClienteConsultaRequest request) {
         Object resultado = clienteService.consultarPorBandera(request);

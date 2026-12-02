@@ -27,7 +27,7 @@ public class DomicilioDto {
     private String numeroInterior;
 
     @NotBlank(message = "La colonia es obligatoria")
-    @Size(min = 2, max = 100, message = "La colonia debe contener entre 2 y 100 caracteres")
+    @Size(min = 2, max = 2000, message = "La colonia debe contener entre 2 y 2000 caracteres")
     @Pattern(regexp = "^[\\p{L}\\p{M}0-9\\s.,'’()/-]+$", message = "La colonia contiene caracteres no permitidos")
     private String colonia;
 

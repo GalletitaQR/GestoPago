@@ -55,4 +55,35 @@ class DomicilioDtoValidationTest {
         assertTrue(validator.validate(domicilio).stream()
                 .anyMatch(violation -> "codigoPostal".equals(violation.getPropertyPath().toString())));
     }
+
+    @Test
+    void acceptsColoniaWith625Characters() {
+        var domicilio = DomicilioDto.builder()
+                .calle("Baker Street")
+                .numeroExterior("221B")
+                .colonia("C".repeat(625))
+                .municipio("London")
+                .estado("Greater London")
+                .codigoPostal("NW1 6XE")
+                .pais("United Kingdom")
+                .build();
+
+        assertTrue(validator.validate(domicilio).isEmpty());
+    }
+
+    @Test
+    void rejectsColoniaWithMoreThan2000Characters() {
+        var domicilio = DomicilioDto.builder()
+                .calle("Baker Street")
+                .numeroExterior("221B")
+                .colonia("C".repeat(2001))
+                .municipio("London")
+                .estado("Greater London")
+                .codigoPostal("NW1 6XE")
+                .pais("United Kingdom")
+                .build();
+
+        assertTrue(validator.validate(domicilio).stream()
+                .anyMatch(violation -> "colonia".equals(violation.getPropertyPath().toString())));
+    }
 }

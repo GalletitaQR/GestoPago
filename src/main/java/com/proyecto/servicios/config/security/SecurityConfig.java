@@ -80,6 +80,8 @@ public class SecurityConfig {
                         .requestMatchers("/auth/**").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/clientes").permitAll() // Registro de clientes es público
+                        .requestMatchers(HttpMethod.POST, "/clientes/validar-correo").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/clientes/validar-curp").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/actuator/**").permitAll()
                         .requestMatchers("/error").permitAll()

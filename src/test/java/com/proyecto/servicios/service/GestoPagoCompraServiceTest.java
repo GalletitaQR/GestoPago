@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.proyecto.servicios.client.GestoPagoTransaccionClient;
 import com.proyecto.servicios.config.security.SecurityHelper;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
 import com.proyecto.servicios.entity.banco.Cliente;
 import com.proyecto.servicios.entity.banco.Cuenta;
 import com.proyecto.servicios.entity.banco.EstatusCuenta;
@@ -24,17 +26,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.MultiValueMap;
 
 import java.math.BigDecimal;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -71,6 +78,9 @@ class GestoPagoCompraServiceTest {
     @Mock
     private PinAutorizacionService pinService;
 
+    @Mock
+    private JavaMailSender mailSender;
+
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
@@ -85,6 +95,8 @@ class GestoPagoCompraServiceTest {
 
     @BeforeEach
     void setUp() {
+        when(mailSender.createMimeMessage()).thenAnswer(
+                invocation -> new MimeMessage(Session.getInstance(new Properties())));
         ReflectionTestUtils.setField(compraService, "aesKey", "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=");
         ReflectionTestUtils.setField(compraService, "aesIv", "p5ldmBPdd/9pjC0bDC/nSg==");
         ReflectionTestUtils.setField(compraService, "apiKey", "test-api-key");
@@ -139,7 +151,7 @@ class GestoPagoCompraServiceTest {
 
     @Test
     @DisplayName("Paso a Paso Exitoso: Sesión activa -> Cuenta activa -> Saldo ok -> 2FA validado -> Token ok -> Firma AES -> sendTx.do -> Débito")
-    void testProcesarCompraExitosa() {
+    void testProcesarCompraExitosa() throws Exception {
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
         when(usuarioRepository.findByCorreo("juan.perez@banco.com")).thenReturn(Optional.of(usuario));
         when(cuentaRepository.findByClienteId(1L)).thenReturn(List.of(cuenta));
@@ -168,6 +180,19 @@ class GestoPagoCompraServiceTest {
         assertNotNull(resultado.getFirmaAes());
         assertNotNull(resultado.getHoraLocal());
 
+        ArgumentCaptor<MimeMessage> correo = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailSender).send(correo.capture());
+        assertEquals("juan.perez@banco.com", correo.getValue().getAllRecipients()[0].toString());
+        String contenidoCorreo = contenidoCorreo(correo.getValue());
+        assertTrue(contenidoCorreo.contains("text/html"));
+        assertTrue(contenidoCorreo.contains("Compra exitosa"));
+        assertTrue(contenidoCorreo.contains("Tel"));
+        assertTrue(contenidoCorreo.contains("5512345678"));
+        assertTrue(contenidoCorreo.contains("Monto"));
+        assertTrue(contenidoCorreo.contains("100.00"));
+        assertTrue(contenidoCorreo.contains("Leyenda para realizar reclamos"));
+        assertTrue(contenidoCorreo.contains("Nota informativa de la recarga."));
+        assertFalse(contenidoCorreo.contains("PIN: 123456"));
         verify(pinService).validarPin("juan.perez@banco.com", "123456");
         verify(tokenService).obtenerBearerTokenValido();
         verify(transaccionClient).sendTx(anyString(), any(), any());
@@ -177,7 +202,7 @@ class GestoPagoCompraServiceTest {
 
     @Test
     @DisplayName("Paso 1 - Debe fallar por saldo insuficiente y no consumir GestoPago ni debitar cuenta")
-    void testProcesarCompraSaldoInsuficiente() {
+    void testProcesarCompraSaldoInsuficiente() throws Exception {
         cuenta.setSaldo(new BigDecimal("50.00"));
 
         when(securityHelper.obtenerCorreoAutenticado()).thenReturn("juan.perez@banco.com");
@@ -189,6 +214,15 @@ class GestoPagoCompraServiceTest {
         );
 
         assertTrue(ex.getMessage().contains("Saldo insuficiente"));
+        ArgumentCaptor<MimeMessage> correo = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailSender).send(correo.capture());
+        String contenidoCorreo = contenidoCorreo(correo.getValue());
+        assertTrue(contenidoCorreo.contains("text/html"));
+        assertTrue(contenidoCorreo.contains("RECHAZADA"));
+        assertTrue(contenidoCorreo.contains("Saldo insuficiente"));
+        assertTrue(contenidoCorreo.contains("74201234567890"));
+        assertTrue(contenidoCorreo.contains("Leyenda para realizar reclamos"));
+        assertTrue(contenidoCorreo.contains("Nota informativa de la recarga."));
         verifyNoInteractions(pinService);
         verifyNoInteractions(tokenService);
         verifyNoInteractions(transaccionClient);
@@ -412,5 +446,11 @@ class GestoPagoCompraServiceTest {
     private String xmlRespuestaExitosa() {
         return "<RESPONSE><ID_TX>TX-9999</ID_TX><NUM_AUTORIZACION>837192</NUM_AUTORIZACION>"
                 + "<MENSAJE><CODIGO>01</CODIGO><TEXTO>Transaccion Exitosa</TEXTO></MENSAJE></RESPONSE>";
+    }
+
+    private String contenidoCorreo(MimeMessage mensaje) throws Exception {
+        ByteArrayOutputStream contenido = new ByteArrayOutputStream();
+        mensaje.writeTo(contenido);
+        return new String(contenido.toByteArray(), StandardCharsets.UTF_8);
     }
 }

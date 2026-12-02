@@ -10,6 +10,7 @@ import com.proyecto.servicios.model.banco.ClienteRequestDto;
 import com.proyecto.servicios.model.banco.ClienteResponseDto;
 import com.proyecto.servicios.model.banco.DomicilioDto;
 import com.proyecto.servicios.repositorys.banco.ClienteRepository;
+import com.proyecto.servicios.repositorys.banco.UsuarioRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,9 @@ class ClienteServiceTest {
 
     @Mock
     private ClienteRepository clienteRepository;
+
+    @Mock
+    private UsuarioRepository usuarioRepository;
 
     @Mock
     private CuentaService cuentaService;
@@ -127,6 +131,49 @@ class ClienteServiceTest {
 
         assertThrows(CorreoDuplicadoException.class, () -> clienteService.registrarCliente(requestDto));
         verify(clienteRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("El correo está disponible si no existe como cliente ni como usuario")
+    void correoDisponible_NoRegistrado_RetornaTrue() {
+        when(clienteRepository.existsByCorreo("nuevo@example.com")).thenReturn(false);
+        when(usuarioRepository.existsByCorreo("nuevo@example.com")).thenReturn(false);
+
+        assertTrue(clienteService.correoDisponible(" NUEVO@example.com "));
+    }
+
+    @Test
+    @DisplayName("El correo no está disponible si ya existe como cliente")
+    void correoDisponible_ClienteExistente_RetornaFalse() {
+        when(clienteRepository.existsByCorreo("existente@example.com")).thenReturn(true);
+
+        assertFalse(clienteService.correoDisponible("existente@example.com"));
+        verify(usuarioRepository, never()).existsByCorreo(any());
+    }
+
+    @Test
+    @DisplayName("El correo no está disponible si ya existe como usuario")
+    void correoDisponible_UsuarioExistente_RetornaFalse() {
+        when(clienteRepository.existsByCorreo("existente@example.com")).thenReturn(false);
+        when(usuarioRepository.existsByCorreo("existente@example.com")).thenReturn(true);
+
+        assertFalse(clienteService.correoDisponible("existente@example.com"));
+    }
+
+    @Test
+    @DisplayName("La CURP está disponible cuando no existe y normaliza minúsculas")
+    void curpDisponible_NoRegistrada_RetornaTrue() {
+        when(clienteRepository.existsByCurp("PELJ950520HGTXR09")).thenReturn(false);
+
+        assertTrue(clienteService.curpDisponible("pelj950520hgtxr09"));
+    }
+
+    @Test
+    @DisplayName("La CURP no está disponible cuando ya existe")
+    void curpDisponible_Registrada_RetornaFalse() {
+        when(clienteRepository.existsByCurp("PELJ950520HGTXR09")).thenReturn(true);
+
+        assertFalse(clienteService.curpDisponible("PELJ950520HGTXR09"));
     }
 
     @Test

@@ -11,6 +11,7 @@ import com.proyecto.servicios.config.security.SecurityHelper;
 import com.proyecto.servicios.model.banco.*;
 import com.proyecto.servicios.repositorys.banco.ClienteRepository;
 import com.proyecto.servicios.repositorys.banco.CuentaRepository;
+import com.proyecto.servicios.repositorys.banco.UsuarioRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,9 @@ public class ClienteService {
     private ClienteRepository clienteRepository;
 
     @Autowired
+    private UsuarioRepository usuarioRepository;
+
+    @Autowired
     private CuentaRepository cuentaRepository;
 
     @Autowired
@@ -38,6 +42,18 @@ public class ClienteService {
 
     @Autowired
     private SecurityHelper securityHelper;
+
+    @Transactional(readOnly = true)
+    public boolean correoDisponible(String correo) {
+        String correoNormalizado = correo.trim().toLowerCase();
+        return !clienteRepository.existsByCorreo(correoNormalizado)
+                && !usuarioRepository.existsByCorreo(correoNormalizado);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean curpDisponible(String curp) {
+        return !clienteRepository.existsByCurp(curp.trim().toUpperCase());
+    }
 
     /**
      * Registra un nuevo cliente validando las reglas de negocio, creando su cuenta bancaria y usuario de acceso.

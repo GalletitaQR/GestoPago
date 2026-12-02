@@ -1,0 +1,2 @@
+ALTER TABLE domicilios
+    ALTER COLUMN colonia TYPE VARCHAR(500);
